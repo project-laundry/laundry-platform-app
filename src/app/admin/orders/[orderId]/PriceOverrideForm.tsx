@@ -3,7 +3,7 @@
 import { useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { AlertCircle, Check } from 'lucide-react';
-import { overrideOrderPriceAction } from '../actions';
+import { adminSubmitWashCountAction, overrideOrderPriceAction } from '../actions';
 import {
   calculateOrderPrice,
   applyPromoDiscount,
@@ -11,30 +11,39 @@ import {
   getEmptyIroningDetails,
   MAX_WASH_LOADS_PER_ORDER,
 } from '@/lib/config/pricing';
+import { WASH_NOTE_MAX_LENGTH } from '@/lib/config/washing';
 import type { OrderPromo } from '@/types/database';
 
 const inputClass =
   'w-full rounded-2xl border border-cream-dark bg-white px-4 py-3 text-dark-gray outline-none transition-colors placeholder:text-medium-gray/60 focus:border-sea-green focus:ring-2 focus:ring-sea-green/20 disabled:cursor-not-allowed disabled:bg-cream/50 disabled:text-medium-gray';
 
 /**
- * Admin price override — the same formula as the cleaner's pricing form:
- * wash count → calculateOrderPrice → promo discount. The preview below the
- * inputs is computed client-side with the same two functions the server
- * action uses, so what the admin sees is what gets stored. The page renders
- * this only while the order is in_cleaning / ready_for_delivery with no live
- * payment; the server action re-validates all of it.
+ * The admin's two price forms, with the same inputs and the same formula as
+ * the cleaner's count (wash count → calculateOrderPrice → promo discount):
+ *
+ * - `mode="count"` — the wash count on the cleaner's behalf, while the order
+ *   is picked_up (adminSubmitWashCountAction): moves the order to "ready to
+ *   wash" and e-mails the customer the count and the price.
+ * - `mode="override"` — corrects the price of an already counted order
+ *   (overrideOrderPriceAction): no status change, no e-mail, no charge.
+ *
+ * The preview is computed client-side with the same two functions the server
+ * uses, so what the admin sees is what gets stored. The page decides when
+ * each mode is shown; the server actions re-validate all of it.
  */
 export function PriceOverrideForm({
   orderId,
+  mode,
   initialWashLoads,
   initialNotes,
   ironedBeddingSets,
   promo,
 }: {
   orderId: string;
+  mode: 'count' | 'override';
   initialWashLoads: number;
   initialNotes: string | null;
-  /** Ironed bedding sets to start from; null when the customer did not order
+  /** Bedding sets to iron, to start from; null when the customer did not order
    *  ironing — the field is then not shown and ironing is not priced. */
   ironedBeddingSets: number | null;
   promo: OrderPromo | null;
@@ -46,6 +55,8 @@ export function PriceOverrideForm({
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [isPending, startTransition] = useTransition();
+
+  const isCount = mode === 'count';
 
   const preview = useMemo(() => {
     const breakdown = calculateOrderPrice({
@@ -61,11 +72,17 @@ export function PriceOverrideForm({
     e.preventDefault();
     setError(null);
     startTransition(async () => {
-      const result = await overrideOrderPriceAction(orderId, {
-        wash_loads: washLoads,
-        pricing_notes: notes,
-        ...(ironedBeddingSets !== null ? { ironed_bedding_sets: ironedSets } : {}),
-      });
+      const result = isCount
+        ? await adminSubmitWashCountAction(orderId, {
+            wash_loads: washLoads,
+            ironed_bedding_sets: ironedBeddingSets !== null ? ironedSets : 0,
+            note: notes,
+          })
+        : await overrideOrderPriceAction(orderId, {
+            wash_loads: washLoads,
+            pricing_notes: notes,
+            ...(ironedBeddingSets !== null ? { ironed_bedding_sets: ironedSets } : {}),
+          });
       if (!result.success) {
         setError(result.error || 'Noe gikk galt');
         return;
@@ -83,6 +100,7 @@ export function PriceOverrideForm({
           <input
             type="number"
             min={1}
+            max={MAX_WASH_LOADS_PER_ORDER}
             step={1}
             required
             value={washLoads}
@@ -95,7 +113,9 @@ export function PriceOverrideForm({
           />
         </label>
         <div className="block">
-          <span className="mb-1.5 block text-sm font-medium text-dark-gray">Ny pris</span>
+          <span className="mb-1.5 block text-sm font-medium text-dark-gray">
+            {isCount ? 'Pris' : 'Ny pris'}
+          </span>
           <p className="py-3 text-lg font-semibold tabular-nums text-dark-gray">
             {formatKr(preview.total_cost_ore)}
           </p>
@@ -109,7 +129,9 @@ export function PriceOverrideForm({
 
       {ironedBeddingSets !== null && (
         <label className="block">
-          <span className="mb-1.5 block text-sm font-medium text-dark-gray">Strøkne sengetøysett</span>
+          <span className="mb-1.5 block text-sm font-medium text-dark-gray">
+            Sengetøysett til stryking
+          </span>
           <input
             type="number"
             min={0}
@@ -128,14 +150,21 @@ export function PriceOverrideForm({
       )}
 
       <label className="block">
-        <span className="mb-1.5 block text-sm font-medium text-dark-gray">Prisnotat</span>
+        <span className="mb-1.5 block text-sm font-medium text-dark-gray">
+          {isCount ? 'Notat til kunden' : 'Prisnotat'}
+        </span>
         <input
           value={notes}
+          maxLength={WASH_NOTE_MAX_LENGTH}
           onChange={(e) => {
             setSaved(false);
             setNotes(e.target.value);
           }}
-          placeholder="Valgfritt — f.eks. hvorfor prisen ble endret"
+          placeholder={
+            isCount
+              ? 'Valgfritt — kunden får notatet i e-posten'
+              : 'Valgfritt — f.eks. hvorfor prisen ble endret'
+          }
           className={inputClass}
         />
       </label>
@@ -153,7 +182,11 @@ export function PriceOverrideForm({
           disabled={isPending}
           className="inline-flex items-center rounded-full border border-cream-dark bg-white px-5 py-2.5 text-sm font-medium text-nordic-blue transition-all hover:border-sea-green hover:text-sea-green active:scale-[0.98] disabled:opacity-60"
         >
-          {isPending ? 'Lagrer...' : `Lagre pris ${formatKr(preview.total_cost_ore)}`}
+          {isPending
+            ? 'Lagrer...'
+            : isCount
+              ? `Registrer opptelling ${formatKr(preview.total_cost_ore)}`
+              : `Lagre pris ${formatKr(preview.total_cost_ore)}`}
         </button>
         {saved && (
           <span className="inline-flex items-center gap-1.5 text-sm font-medium text-sea-green">

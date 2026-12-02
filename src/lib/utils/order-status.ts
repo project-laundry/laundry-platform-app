@@ -1,5 +1,15 @@
 import type { OrderStatus } from '@/types/database';
 
+type BadgeVariant =
+  | 'default'
+  | 'secondary'
+  | 'outline'
+  | 'destructive'
+  | 'success'
+  | 'info'
+  | 'warning'
+  | 'neutral';
+
 /**
  * Norwegian labels for order statuses
  */
@@ -7,7 +17,11 @@ export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
   pending_assignment: 'Venter på tildeling',
   pickup_scheduled: 'Planlagt henting',
   picked_up: 'Hentet',
+  awaiting_price_approval: 'Venter på prisgodkjenning',
+  price_declined: 'Pris avslått',
+  ready_to_wash: 'Klar til vask',
   in_cleaning: 'Vaskes',
+  in_ironing: 'Strykes',
   ready_for_delivery: 'Klar for levering',
   out_for_delivery: 'Leveres',
   completed: 'Fullført',
@@ -17,11 +31,15 @@ export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
 /**
  * Badge variants for order statuses
  */
-export const ORDER_STATUS_VARIANT: Record<OrderStatus, 'default' | 'secondary' | 'outline' | 'destructive' | 'success' | 'info' | 'warning' | 'neutral'> = {
+export const ORDER_STATUS_VARIANT: Record<OrderStatus, BadgeVariant> = {
   pending_assignment: 'warning',
   pickup_scheduled: 'info',
   picked_up: 'info',
+  awaiting_price_approval: 'warning',
+  price_declined: 'warning',
+  ready_to_wash: 'info',
   in_cleaning: 'info',
+  in_ironing: 'info',
   ready_for_delivery: 'info',
   out_for_delivery: 'info',
   completed: 'success',
@@ -38,7 +56,7 @@ export function getOrderStatusLabel(status: OrderStatus): string {
 /**
  * Get badge variant for order status
  */
-export function getOrderStatusVariant(status: OrderStatus): 'default' | 'secondary' | 'outline' | 'destructive' | 'success' | 'info' | 'warning' | 'neutral' {
+export function getOrderStatusVariant(status: OrderStatus): BadgeVariant {
   return ORDER_STATUS_VARIANT[status];
 }
 
@@ -50,7 +68,11 @@ export const ORDER_STATUS_SEQUENCE: OrderStatus[] = [
   'pending_assignment',
   'pickup_scheduled',
   'picked_up',
+  'awaiting_price_approval',
+  'price_declined',
+  'ready_to_wash',
   'in_cleaning',
+  'in_ironing',
   'ready_for_delivery',
   'out_for_delivery',
   'completed',
@@ -63,15 +85,83 @@ export function getOrderStatusStep(status: OrderStatus): number {
   return ORDER_STATUS_SEQUENCE.indexOf(status);
 }
 
-/**
- * Segments of the customer progress bar. picked_up and out_for_delivery are
- * driver-flow statuses the cleaner-run flow never enters, so they would be
- * segments nothing lands on. Still in ORDER_STATUS_SEQUENCE, which the
- * cancellation logic relies on.
- */
-export const CUSTOMER_PROGRESS_STEPS: OrderStatus[] = ORDER_STATUS_SEQUENCE.filter(
-  (status) => status !== 'picked_up' && status !== 'out_for_delivery'
+// ─── Status groups ──────────────────────────────────────────────────────────
+// The ONE place a list of statuses is written. Every "is the order in one of
+// these statuses" check and every `.in('status', …)` query uses a group from
+// here — never a list typed out where it is used.
+
+/** Not picked up yet: the customer can still edit, move and cancel. */
+export const PRE_PICKUP_STATUSES: readonly OrderStatus[] = ['pending_assignment', 'pickup_scheduled'];
+
+/** At the cleaner, the wash is not started. */
+export const PRE_WASH_STATUSES: readonly OrderStatus[] = [
+  'picked_up',
+  'awaiting_price_approval',
+  'price_declined',
+  'ready_to_wash',
+];
+
+/** Being washed or ironed. */
+export const WASHING_STATUSES: readonly OrderStatus[] = ['in_cleaning', 'in_ironing'];
+
+/** Everything between pickup and "ready for delivery". */
+export const AT_CLEANER_STATUSES: readonly OrderStatus[] = [...PRE_WASH_STATUSES, ...WASHING_STATUSES];
+
+/** Finished at the cleaner, not delivered yet. */
+export const DELIVERY_STATUSES: readonly OrderStatus[] = ['ready_for_delivery', 'out_for_delivery'];
+
+/** The customer has been — or should have been — charged: the charge is created at "ready". */
+export const CHARGED_STATUSES: readonly OrderStatus[] = [
+  'ready_for_delivery',
+  'out_for_delivery',
+  'completed',
+];
+
+export const TERMINAL_STATUSES: readonly OrderStatus[] = ['completed', 'cancelled'];
+
+/** Every status that is not terminal, in lifecycle order. */
+export const ACTIVE_STATUSES: readonly OrderStatus[] = ORDER_STATUS_SEQUENCE.filter(
+  (status) => !TERMINAL_STATUSES.includes(status)
 );
+
+/** Statuses in which an admin may override the price (while nothing is charged). */
+export const ADMIN_PRICEABLE_STATUSES: readonly OrderStatus[] = [
+  'ready_to_wash',
+  'in_cleaning',
+  'in_ironing',
+  'ready_for_delivery',
+];
+
+/** The six segments of the customer progress bar. */
+export const CUSTOMER_PROGRESS_STEPS: readonly OrderStatus[] = [
+  'pending_assignment',
+  'pickup_scheduled',
+  'picked_up',
+  'in_cleaning',
+  'ready_for_delivery',
+  'completed',
+];
+
+/**
+ * The progress-bar segment a status belongs to, or null for a cancelled
+ * order (it has no bar). The label under the bar stays the real status label.
+ */
+export function customerProgressStatus(status: OrderStatus): OrderStatus | null {
+  switch (status) {
+    case 'awaiting_price_approval':
+    case 'price_declined':
+    case 'ready_to_wash':
+      return 'picked_up';
+    case 'in_ironing':
+      return 'in_cleaning';
+    case 'out_for_delivery':
+      return 'ready_for_delivery';
+    case 'cancelled':
+      return null;
+    default:
+      return status;
+  }
+}
 
 /**
  * Check if order is completed (completed or cancelled)

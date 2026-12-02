@@ -64,10 +64,10 @@ import { sendAdminNewOrderEmail, sendCleanerNewOrderEmail } from '@/lib/services
 import { recordPromoRedemption } from '@/lib/database/promo-codes';
 import { addDays, toISODateString, getWeekdayFromDate, getNextOccurrenceOfWeekday } from '@/lib/utils/date';
 import { DAYS_PICKUP_TO_DELIVERY } from '@/lib/config/order-timing';
-import type { Order, OrderStatus, Payment, PaymentAgreement, SubscriptionOrderDefaults, OrderPromo } from '@/types/database';
+import type { Order, Payment, PaymentAgreement, SubscriptionOrderDefaults, OrderPromo } from '@/types/database';
 import { reportError } from '@/lib/services/error-alerts';
 import { formatKr } from '@/lib/config/pricing';
-import { getOrderStatusLabel } from '@/lib/utils/order-status';
+import { PRE_PICKUP_STATUSES, getOrderStatusLabel } from '@/lib/utils/order-status';
 import { hasCapturedPayment, hasLivePayment } from '@/lib/utils/payment-status';
 
 
@@ -930,8 +930,6 @@ async function handleAgreementStopped(
   await reportOrdersLeftByStoppedAgreement(webhook, paymentAgreement, subscription?.id ?? null);
 }
 
-const NOT_PICKED_UP_STATUSES: OrderStatus[] = ['pending_assignment', 'pickup_scheduled'];
-
 /**
  * True when the order still needs money that the stopped agreement can no
  * longer deliver:
@@ -983,7 +981,7 @@ async function reportOrdersLeftByStoppedAgreement(
           : [];
       if (!orderStillNeedsPayment(order, payments)) continue;
 
-      const notPickedUp = NOT_PICKED_UP_STATUSES.includes(order.status);
+      const notPickedUp = PRE_PICKUP_STATUSES.includes(order.status);
       await reportError(
         'Vipps-avtale stoppet utenfor NooraCare – ordren kan ikke belastes',
         new Error(

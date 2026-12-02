@@ -2,8 +2,10 @@ import { AppHeader, BackLink } from '@/components/layout/AppHeader';
 import { estimateAfterPromo, formatKr } from '@/lib/config/pricing';
 import { getPickupTimeRangeLabel } from '@/lib/config/pickup-times';
 import { StatusBadge } from '@/components/dashboard/StatusBadge';
-import { getOrderStatusLabel, getOrderStatusVariant } from '@/lib/utils/order-status';
+import { PRE_PICKUP_STATUSES, getOrderStatusLabel, getOrderStatusVariant } from '@/lib/utils/order-status';
 import { OrderProgress } from '@/components/orders/OrderProgress';
+import { OrderTimeline } from '@/components/orders/OrderTimeline';
+import type { OrderEvent } from '@/lib/config/order-events';
 import { CancelOrderButton } from '@/components/orders/CancelOrderButton';
 import { RescheduleButton } from '@/components/orders/RescheduleButton';
 import { EditableSpecialInstructions } from '@/components/orders/EditableSpecialInstructions';
@@ -11,7 +13,7 @@ import { EditableOrderSelection } from '@/components/orders/EditableOrderSelecti
 import { EditableAddress } from '@/components/orders/EditableAddress';
 import { EditableDelivery } from '@/components/orders/EditableDelivery';
 import { HelpContact } from '@/components/ui/HelpContact';
-import type { OrderStatus, OrderWithRelations } from '@/types/database';
+import type { OrderWithRelations } from '@/types/database';
 import { Truck, User, Package, AlertCircle, Info } from 'lucide-react';
 
 function formatDate(dateString: string): string {
@@ -32,24 +34,24 @@ function formatDateTime(dateString: string): string {
 }
 
 // Timestamp column matching the order's current status
-function timestampForStatus(status: OrderStatus, order: {
-  picked_up_at: string | null;
-  in_cleaning_at: string | null;
-  ready_for_delivery_at: string | null;
-  out_for_delivery_at: string | null;
-  completed_at: string | null;
-  assigned_at: string | null;
-  created_at: string;
-}): string | null {
-  switch (status) {
+function timestampForStatus(order: OrderWithRelations): string | null {
+  switch (order.status) {
     case 'pending_assignment':
       return order.created_at;
     case 'pickup_scheduled':
       return order.assigned_at;
     case 'picked_up':
       return order.picked_up_at;
+    case 'awaiting_price_approval':
+      return order.awaiting_price_approval_at;
+    case 'price_declined':
+      return order.price_declined_at;
+    case 'ready_to_wash':
+      return order.ready_to_wash_at;
     case 'in_cleaning':
       return order.in_cleaning_at;
+    case 'in_ironing':
+      return order.in_ironing_at;
     case 'ready_for_delivery':
       return order.ready_for_delivery_at;
     case 'out_for_delivery':
@@ -63,8 +65,15 @@ function timestampForStatus(status: OrderStatus, order: {
 
 // Presentational layout for the customer order details page.
 // The route's page.tsx handles auth + data and renders this.
-export function OrderDetailsView({ order }: { order: OrderWithRelations }) {
-  const isEditable = order.status === 'pending_assignment' || order.status === 'pickup_scheduled';
+export function OrderDetailsView({
+  order,
+  events,
+}: {
+  order: OrderWithRelations;
+  /** The order feed, oldest first; null when it could not be read. */
+  events: OrderEvent[] | null;
+}) {
+  const isEditable = PRE_PICKUP_STATUSES.includes(order.status);
   // The delivery choice stays open after pickup, until the laundry is delivered.
   const isDeliveryEditable = order.status !== 'completed' && order.status !== 'cancelled';
   // Unpriced order: the estimate with the order's promo code applied.
@@ -117,7 +126,7 @@ export function OrderDetailsView({ order }: { order: OrderWithRelations }) {
             <div className="mt-4 rounded-3xl border border-cream-dark/80 bg-warm-white/80 p-5 shadow-[var(--shadow-card)] backdrop-blur">
               <OrderProgress
                 status={order.status}
-                currentTimestamp={timestampForStatus(order.status, order)}
+                currentTimestamp={timestampForStatus(order)}
               />
             </div>
           )}
@@ -282,7 +291,7 @@ export function OrderDetailsView({ order }: { order: OrderWithRelations }) {
                       }`}
                     >
                       <Info className="mt-0.5 size-4 shrink-0 text-sea-green" />
-                      <p>Endelig pris beregnes av renser etter henting.</p>
+                      <p>Renseren teller opp vasken etter henting. Da får du prisen på e-post, før vasken starter.</p>
                     </div>
                   </>
                 )}
@@ -314,6 +323,17 @@ export function OrderDetailsView({ order }: { order: OrderWithRelations }) {
             initialInstructions={order.delivery_instructions}
             isEditable={isDeliveryEditable}
           />
+        </section>
+
+        {/* What has happened with the order */}
+        <section
+          className="mt-4 animate-in fade-in slide-in-from-bottom-3 duration-500"
+          style={{ animationDelay: '270ms' }}
+        >
+          <div className="rounded-3xl border border-cream-dark/80 bg-warm-white/80 p-5 shadow-[var(--shadow-card)] backdrop-blur">
+            <h2 className="mb-3 font-serif text-lg font-semibold text-dark-gray">Historikk</h2>
+            <OrderTimeline events={events} audience="customer" />
+          </div>
         </section>
 
         {/* Cancel */}

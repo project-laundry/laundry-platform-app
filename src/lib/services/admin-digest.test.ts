@@ -10,6 +10,7 @@ const emptyAttention: AdminAttention = {
   deliveriesToday: [],
   overduePickups: [],
   readyTooLong: [],
+  preWashStuck: [],
   pendingAssignment: [],
   paymentsToFollowUp: [],
   ordersNotCharged: [],
@@ -25,6 +26,7 @@ const order: AttentionOrder = {
   delivery_date: '2026-10-17',
   city: 'Bergen',
   created_at: '2026-10-10T08:00:00.000Z',
+  picked_up_at: null,
   ready_for_delivery_at: null,
   customer: { user: { full_name: 'Kari Nordmann' } },
   cleaner: { id: 'cl-1', display_name: 'Ola' },
@@ -78,13 +80,12 @@ describe('buildAdminDigest', () => {
         ordersNotCharged: [
           {
             id: 'ord-5',
-            order_number: 'HELD01',
+            order_number: 'NOROW0',
             status: 'ready_for_delivery',
             total_cost_ore: 59800,
             ready_for_delivery_at: '2026-10-16T09:00:00.000Z',
             created_at: '2026-10-10T08:00:00.000Z',
             customer: { user: { full_name: 'Kari Nordmann' } },
-            charge_held: true,
           },
           {
             id: 'ord-6',
@@ -94,7 +95,6 @@ describe('buildAdminDigest', () => {
             ready_for_delivery_at: '2026-10-15T09:00:00.000Z',
             created_at: '2026-10-10T08:00:00.000Z',
             customer: { user: { full_name: 'Ola Olsen' } },
-            charge_held: false,
           },
         ],
         paymentsToFollowUp: [
@@ -116,7 +116,7 @@ describe('buildAdminDigest', () => {
     expect(subject).toBe('NooraCare lørdag 17. oktober: 3 å følge opp');
     expect(text).toContain('BETALINGER Å FØLGE OPP (3)');
     expect(text).toContain(
-      '- 598 kr Kari Nordmann · #HELD01 · Holdt tilbake: pris over 2 ganger estimatet – godkjenn med «Belast på nytt»\n  https://nooracare.no/admin/orders/ord-5'
+      '- 598 kr Kari Nordmann · #NOROW0 · Ikke belastet – trykk «Belast på nytt»\n  https://nooracare.no/admin/orders/ord-5'
     );
     expect(text).toContain(
       '- 500 kr Ola Olsen · #NOROW1 · Ikke belastet – trykk «Belast på nytt»\n  https://nooracare.no/admin/orders/ord-6'
@@ -148,5 +148,35 @@ describe('buildAdminDigest', () => {
       'NooraCare lørdag 17. oktober: ingenting å følge opp – noen lister kunne ikke hentes'
     );
     expect(text).toContain('VENTER PÅ TILDELING (?)\n!! Kunne ikke hente denne listen – sjekk /admin');
+  });
+
+  it('lists picked-up orders whose wash has not started, with their status, and counts them', () => {
+    const { subject, text } = buildAdminDigest(
+      {
+        ...emptyAttention,
+        preWashStuck: [
+          { ...order, status: 'price_declined', picked_up_at: '2026-10-15T06:00:00.000Z' },
+        ],
+      },
+      { appUrl: 'https://nooracare.no', now: NOW }
+    );
+
+    expect(subject).toBe('NooraCare lørdag 17. oktober: 1 å følge opp');
+    expect(text).toContain('HENTET, IKKE STARTET VASK (OVER 24 TIMER) (1)');
+    expect(text).toContain(
+      '- #ABC123 Kari Nordmann · Bergen · Ola · Pris avslått · hentet for 2 d siden\n  https://nooracare.no/admin/orders/ord-1'
+    );
+  });
+
+  it('marks the pre-wash list as not loaded when its query failed', () => {
+    const { subject, text } = buildAdminDigest(
+      { ...emptyAttention, preWashStuck: null },
+      { appUrl: 'https://nooracare.no', now: NOW }
+    );
+
+    expect(subject).toContain('noen lister kunne ikke hentes');
+    expect(text).toContain(
+      'HENTET, IKKE STARTET VASK (OVER 24 TIMER) (?)\n!! Kunne ikke hente denne listen – sjekk /admin'
+    );
   });
 });

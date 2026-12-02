@@ -7,22 +7,13 @@ import {
   getOrderById,
   declineOrder,
   assignCleanerToPendingOrder,
-  updateOrderLaundryDetails,
   updateOrderStatusGuarded,
   getOrderByIdAndCleanerId,
   type OrderWithCustomer,
 } from '@/lib/database/orders';
-import {
-  calculateOrderPrice,
-  ironingDetailsError,
-  offeredIroningDetails,
-  MAX_WASH_LOADS_PER_ORDER,
-  applyPromoDiscount,
-  type LaundryDetails,
-  type PriceBreakdown,
-} from '@/lib/config/pricing';
 import { completeDeliveredOrder } from '@/lib/services/complete-order';
 import { markOrderReadyAndCharge } from '@/lib/services/ready-order';
+import { startWash, submitWashCount, type WashCountInput } from '@/lib/services/wash-flow';
 import { sendOrderPickedUpEmail } from '@/lib/services/customer-emails';
 import { sendAdminOrderUnassignedEmail, sendCleanerNewOrderEmail } from '@/lib/services/staff-emails';
 import { todayInOslo } from '@/lib/utils/date';
@@ -30,85 +21,60 @@ import { todayInOslo } from '@/lib/utils/date';
 export type { OrderWithCustomer };
 
 /**
- * Mark an order as cleaned and ready to deliver — and CHARGE the customer.
- * Cleaners run their own logistics: markOrderPickedUpAction before this,
- * markOrderDeliveredAction after it. The transition, its guards and the
- * charge live in lib/services/ready-order.ts (shared with the admin
- * fallback adminMarkReadyAction). `chargeHeld: true` means the price is far
- * above the customer's estimate: the order is ready, but nothing is charged
- * until an admin has reviewed it (price guard, see ready-order.ts).
+ * The signed-in cleaner and one of THEIR orders — the check every order step
+ * starts with. `userId` is users.id (the Supabase Auth user id).
  */
-export async function markOrderReadyForDelivery(
+async function loadCleanerOrder(
   orderId: string
-): Promise<{ success: boolean; error?: string; chargeFailed?: boolean; chargeHeld?: boolean }> {
+): Promise<{ error: string } | { error: null; userId: string; order: OrderWithCustomer }> {
   const supabase = await createClient();
   const {
     data: { user },
   } = await supabase.auth.getUser();
 
   if (!user) {
-    return { success: false, error: 'Ikke autentisert' };
+    return { error: 'Ikke autentisert' };
   }
 
   const cleaner = await getCleanerByUserId(user.id);
   if (!cleaner) {
-    return { success: false, error: 'Renserprofil ikke funnet' };
+    return { error: 'Renserprofil ikke funnet' };
   }
 
   const order = await getOrderByIdAndCleanerId(orderId, cleaner.id);
   if (!order) {
-    return { success: false, error: 'Ordre ikke funnet eller ikke tildelt deg' };
+    return { error: 'Ordre ikke funnet eller ikke tildelt deg' };
   }
 
-  const result = await markOrderReadyAndCharge(order);
-  if (!result.success) {
-    return { success: false, error: result.error };
-  }
+  return { error: null, userId: user.id, order };
+}
 
+function revalidateOrder(orderId: string) {
   revalidatePath('/dashboard/cleaner');
   revalidatePath(`/dashboard/cleaner/${orderId}`);
-  if (result.chargeHeld) return { success: true, chargeHeld: true };
-  return result.chargeFailed ? { success: true, chargeFailed: true } : { success: true };
 }
 
 /**
- * The cleaner has collected the bags at the customer's door. Cleaners do
- * their own pickup (no drivers in this version) and the bags go straight
- * into their machine, so this jumps pickup_scheduled → in_cleaning in ONE
- * guarded write, stamping picked_up_at next to in_cleaning_at.
- * No date check: the UI warns before the pickup date, but an early pickup
- * agreed with the customer is allowed.
+ * The cleaner has collected the bags at the customer's door: one guarded
+ * write pickup_scheduled → picked_up (picked_up_at is stamped by the write).
+ * Nothing else happens here — the count is the next step
+ * (submitWashCountAction). No date check: the UI warns before the pickup
+ * date, but an early pickup agreed with the customer is allowed.
  * Sends the customer the "laundry picked up" e-mail (sendOrderPickedUpEmail).
  */
 export async function markOrderPickedUpAction(
   orderId: string
 ): Promise<{ success: boolean; error?: string }> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) {
-    return { success: false, error: 'Ikke autentisert' };
+  const loaded = await loadCleanerOrder(orderId);
+  if (loaded.error !== null) {
+    return { success: false, error: loaded.error };
   }
 
-  const cleaner = await getCleanerByUserId(user.id);
-  if (!cleaner) {
-    return { success: false, error: 'Renserprofil ikke funnet' };
-  }
-
-  const order = await getOrderByIdAndCleanerId(orderId, cleaner.id);
-  if (!order) {
-    return { success: false, error: 'Ordre ikke funnet eller ikke tildelt deg' };
-  }
-
-  if (order.status !== 'pickup_scheduled') {
+  if (loaded.order.status !== 'pickup_scheduled') {
     return { success: false, error: 'Ordren er allerede hentet' };
   }
 
-  const updated = await updateOrderStatusGuarded(orderId, 'pickup_scheduled', 'in_cleaning', {
-    picked_up_at: new Date().toISOString(),
-  });
+  const updated = await updateOrderStatusGuarded(orderId, 'pickup_scheduled', 'picked_up');
   if (!updated) {
     return { success: false, error: 'Kunne ikke oppdatere status — last siden på nytt' };
   }
@@ -119,9 +85,76 @@ export async function markOrderPickedUpAction(
   // Never throws (lib/services/customer-emails.ts).
   await sendOrderPickedUpEmail(orderId, { showPickupTime: true });
 
-  revalidatePath('/dashboard/cleaner');
-  revalidatePath(`/dashboard/cleaner/${orderId}`);
+  revalidateOrder(orderId);
   return { success: true };
+}
+
+/**
+ * The wash count: number of washes, bedding sets to iron, an optional note to
+ * the customer. Validation, the price, the guarded picked_up → ready_to_wash
+ * write, the wash_counted event and the customer e-mail all live in
+ * submitWashCount (lib/services/wash-flow.ts, shared with the admin fallback).
+ */
+export async function submitWashCountAction(
+  orderId: string,
+  input: WashCountInput
+): Promise<{ success: boolean; error?: string }> {
+  const loaded = await loadCleanerOrder(orderId);
+  if (loaded.error !== null) {
+    return { success: false, error: loaded.error };
+  }
+
+  const result = await submitWashCount(loaded.order, input, {
+    role: 'cleaner',
+    userId: loaded.userId,
+  });
+  if (!result.success) {
+    return { success: false, error: result.error };
+  }
+
+  revalidateOrder(orderId);
+  return { success: true };
+}
+
+/** «Start vask»: ready_to_wash → in_cleaning (startWash in lib/services/wash-flow.ts). */
+export async function startWashAction(
+  orderId: string
+): Promise<{ success: boolean; error?: string }> {
+  const loaded = await loadCleanerOrder(orderId);
+  if (loaded.error !== null) {
+    return { success: false, error: loaded.error };
+  }
+
+  const result = await startWash(orderId);
+  if (!result.success) {
+    return { success: false, error: result.error };
+  }
+
+  revalidateOrder(orderId);
+  return { success: true };
+}
+
+/**
+ * Mark an order as cleaned and ready to deliver — and CHARGE the customer the
+ * price that was locked at the count. The transition, its guards and the
+ * charge live in lib/services/ready-order.ts (shared with the admin fallback
+ * adminMarkReadyAction).
+ */
+export async function markOrderReadyForDelivery(
+  orderId: string
+): Promise<{ success: boolean; error?: string; chargeFailed?: boolean }> {
+  const loaded = await loadCleanerOrder(orderId);
+  if (loaded.error !== null) {
+    return { success: false, error: loaded.error };
+  }
+
+  const result = await markOrderReadyAndCharge(loaded.order);
+  if (!result.success) {
+    return { success: false, error: result.error };
+  }
+
+  revalidateOrder(orderId);
+  return result.chargeFailed ? { success: true, chargeFailed: true } : { success: true };
 }
 
 /**
@@ -133,26 +166,12 @@ export async function markOrderPickedUpAction(
 export async function markOrderDeliveredAction(
   orderId: string
 ): Promise<{ success: boolean; error?: string }> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) {
-    return { success: false, error: 'Ikke autentisert' };
+  const loaded = await loadCleanerOrder(orderId);
+  if (loaded.error !== null) {
+    return { success: false, error: loaded.error };
   }
 
-  const cleaner = await getCleanerByUserId(user.id);
-  if (!cleaner) {
-    return { success: false, error: 'Renserprofil ikke funnet' };
-  }
-
-  const order = await getOrderByIdAndCleanerId(orderId, cleaner.id);
-  if (!order) {
-    return { success: false, error: 'Ordre ikke funnet eller ikke tildelt deg' };
-  }
-
-  if (order.status !== 'ready_for_delivery') {
+  if (loaded.order.status !== 'ready_for_delivery') {
     return { success: false, error: 'Ordren kan bare leveres når den er markert som klar' };
   }
 
@@ -161,107 +180,8 @@ export async function markOrderDeliveredAction(
     return { success: false, error: result.error };
   }
 
-  revalidatePath('/dashboard/cleaner');
-  revalidatePath(`/dashboard/cleaner/${orderId}`);
+  revalidateOrder(orderId);
   return { success: true };
-}
-
-
-/**
- * Save laundry details (loads, ironing) and calculate price
- */
-export async function saveLaundryDetails(
-  orderId: string,
-  details: LaundryDetails,
-  notes?: string
-): Promise<{ success: boolean; error?: string; priceBreakdown?: PriceBreakdown }> {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) {
-    return { success: false, error: 'Ikke autentisert' };
-  }
-
-  const cleaner = await getCleanerByUserId(user.id);
-  if (!cleaner) {
-    return { success: false, error: 'Renserprofil ikke funnet' };
-  }
-
-  // Validate loads
-  if (!Number.isFinite(details.wash_loads) || details.wash_loads < 0) {
-    return { success: false, error: 'Antall vask kan ikke være negativt' };
-  }
-
-  if (details.wash_loads === 0) {
-    return { success: false, error: 'Du må registrere minst ett vask' };
-  }
-
-  if (!Number.isInteger(details.wash_loads)) {
-    return { success: false, error: 'Antall vask må være et helt tall' };
-  }
-
-  if (details.wash_loads > MAX_WASH_LOADS_PER_ORDER) {
-    return {
-      success: false,
-      error: `Du kan registrere maks ${MAX_WASH_LOADS_PER_ORDER} vask på én ordre. Kontakt NooraCare hvis ordren er større.`,
-    };
-  }
-
-  const order = await getOrderByIdAndCleanerId(orderId, cleaner.id);
-  if (!order) {
-    return { success: false, error: 'Ordre ikke funnet eller ikke tildelt deg' };
-  }
-
-  // Details (and therefore the price) can only change while the order is
-  // in_cleaning: marking it ready CHARGES the customer at the then-current
-  // total, so any later edit would silently diverge from the actual charge.
-  if (order.status !== 'in_cleaning') {
-    return { success: false, error: 'Vaskdetaljer kan ikke endres etter at ordren er gjort klar for levering' };
-  }
-
-  // Ironing is priced only when the customer ordered it (needs_ironing) and
-  // only for the groups on offer — whatever the client sent.
-  if (order.needs_ironing) {
-    const ironingError = ironingDetailsError(details.ironing_details);
-    if (ironingError) {
-      return { success: false, error: ironingError };
-    }
-  }
-  details = {
-    ...details,
-    ironing_details: order.needs_ironing ? offeredIroningDetails(details.ironing_details) : null,
-  };
-
-  // Calculate service price (full price; the cleaner's payout is based on this).
-  // The promo discount (if any) is applied below to the amount charged to the
-  // customer. It is platform-absorbed: it reduces total_cost_ore but NOT
-  // cleaner_payout_ore, which is stamped from this full-price breakdown.
-  const priceBreakdown = calculateOrderPrice(details);
-
-  const { total_cost_ore: totalCostOre, promo: promoUpdate } = applyPromoDiscount(
-    priceBreakdown.total_ore,
-    order.promo
-  );
-
-  // Save to database
-  const result = await updateOrderLaundryDetails(orderId, cleaner.id, {
-    wash_loads: details.wash_loads,
-    ironing_details: details.ironing_details,
-    total_cost_ore: totalCostOre,
-    cleaner_payout_ore: priceBreakdown.cleaner_payout_ore,
-    pricing_notes: notes,
-    promo: promoUpdate,
-  });
-
-  if (result.error || !result.data) {
-    return { success: false, error: result.error || 'Kunne ikke lagre vaskdetaljer' };
-  }
-
-  revalidatePath('/dashboard/cleaner');
-  revalidatePath(`/dashboard/cleaner/${orderId}`);
-  return { success: true, priceBreakdown };
 }
 
 /**

@@ -2,6 +2,7 @@
 
 import { createAdminClient } from '@/lib/supabase/admin';
 import type { Order, OrderStatus, OrderWithRelations, Customer, User, Subscription, OrderIroningDetails, OrderPromo, CustomerEstimate, Cleaner, DeliveryIfAbsent } from '@/types/database';
+import { ACTIVE_STATUSES, PRE_PICKUP_STATUSES } from '@/lib/utils/order-status';
 
 /**
  * Order with customer and subscription details for cleaner dashboard
@@ -247,7 +248,11 @@ export async function updateOrderStatus(
     pending_assignment: null,
     pickup_scheduled: null,
     picked_up: 'picked_up_at',
+    awaiting_price_approval: 'awaiting_price_approval_at',
+    price_declined: 'price_declined_at',
+    ready_to_wash: 'ready_to_wash_at',
     in_cleaning: 'in_cleaning_at',
+    in_ironing: 'in_ironing_at',
     ready_for_delivery: 'ready_for_delivery_at',
     out_for_delivery: 'out_for_delivery_at',
     completed: 'completed_at',
@@ -280,8 +285,10 @@ export async function updateOrderStatus(
  * Returns null when the order was in a different status (e.g. a concurrent
  * update already moved it) — callers treat that as "skipped", which makes
  * double-taps and two-driver races safe (a completion can never run twice).
- * `extraFields` is merged into the same write (used by delivery completion to
- * stamp the actual delivery_date atomically with the transition).
+ * `extraFields` is merged into the same write: delivery completion stamps the
+ * actual delivery_date with it, and the wash count (lib/services/wash-flow.ts)
+ * writes the count and the price with it — a count is never a price write
+ * followed by a separate status write.
  */
 export async function updateOrderStatusGuarded(
   orderId: string,
@@ -293,7 +300,11 @@ export async function updateOrderStatusGuarded(
 
   const timestampField: Partial<Record<OrderStatus, string>> = {
     picked_up: 'picked_up_at',
+    awaiting_price_approval: 'awaiting_price_approval_at',
+    price_declined: 'price_declined_at',
+    ready_to_wash: 'ready_to_wash_at',
     in_cleaning: 'in_cleaning_at',
+    in_ironing: 'in_ironing_at',
     ready_for_delivery: 'ready_for_delivery_at',
     out_for_delivery: 'out_for_delivery_at',
     completed: 'completed_at',
@@ -342,14 +353,7 @@ export async function getUpcomingOrdersByCustomerId(
       subscription:subscriptions(*)
     `)
     .eq('customer_id', customerId)
-    .in('status', [
-      'pending_assignment',
-      'pickup_scheduled',
-      'picked_up',
-      'in_cleaning',
-      'ready_for_delivery',
-      'out_for_delivery'
-    ])
+    .in('status', ACTIVE_STATUSES)
     .order('scheduled_date', { ascending: true });
 
   if (error) {
@@ -548,7 +552,7 @@ export async function declineOrder(
 }
 
 /**
- * Data for updating laundry details
+ * Count and price fields written by the admin price override (updateOrderPricingByAdmin)
  */
 export interface UpdateLaundryDetailsData {
   wash_loads: number;
@@ -559,65 +563,6 @@ export interface UpdateLaundryDetailsData {
   pricing_notes?: string;
   // Updated promo snapshot with discount_ore filled in (if a promo was applied)
   promo?: OrderPromo | null;
-}
-
-/**
- * Update order with laundry details and calculated price
- * Called by cleaner after registering loads and ironing items
- */
-export async function updateOrderLaundryDetails(
-  orderId: string,
-  cleanerId: string,
-  data: UpdateLaundryDetailsData
-): Promise<{ data: Order | null; error: string | null }> {
-  const supabase = await createAdminClient();
-
-  // First verify the cleaner owns this order and it's not completed
-  const { data: order, error: fetchError } = await supabase
-    .from('orders')
-    .select('cleaner_id, status')
-    .eq('id', orderId)
-    .single();
-
-  if (fetchError || !order) {
-    return { data: null, error: 'Vi fant ikke ordren. Last siden på nytt og prøv igjen.' };
-  }
-
-  if (order.cleaner_id !== cleanerId) {
-    return { data: null, error: 'Ordren er ikke lenger tildelt deg. Last siden på nytt.' };
-  }
-
-  if (order.status === 'completed' || order.status === 'cancelled') {
-    return { data: null, error: 'Ordren er fullført eller kansellert og kan ikke endres.' };
-  }
-
-  const updateData: Record<string, unknown> = {
-    wash_loads: data.wash_loads,
-    ironing_details: data.ironing_details,
-    total_cost_ore: data.total_cost_ore,
-    cleaner_payout_ore: data.cleaner_payout_ore,
-    pricing_notes: data.pricing_notes || null,
-    price_calculated_at: new Date().toISOString(),
-  };
-
-  // Only touch promo when the caller provides it (with discount_ore filled in)
-  if (data.promo !== undefined) {
-    updateData.promo = data.promo;
-  }
-
-  const { data: updatedOrder, error } = await supabase
-    .from('orders')
-    .update(updateData)
-    .eq('id', orderId)
-    .select()
-    .single();
-
-  if (error) {
-    console.error('Error updating order laundry details:', error);
-    return { data: null, error: 'Kunne ikke lagre vaskdetaljene. Prøv igjen.' };
-  }
-
-  return { data: updatedOrder, error: null };
 }
 
 /**
@@ -697,14 +642,7 @@ export async function getActiveOrdersBySubscriptionId(
     .from('orders')
     .select('*')
     .eq('subscription_id', subscriptionId)
-    .in('status', [
-      'pending_assignment',
-      'pickup_scheduled',
-      'picked_up',
-      'in_cleaning',
-      'ready_for_delivery',
-      'out_for_delivery',
-    ])
+    .in('status', ACTIVE_STATUSES)
     .order('scheduled_date', { ascending: true });
 
   if (error) {
@@ -950,7 +888,7 @@ export async function cancelOrdersBySubscriptionId(
       cancelled_at: new Date().toISOString(),
     })
     .eq('subscription_id', subscriptionId)
-    .in('status', ['pending_assignment', 'pickup_scheduled'])
+    .in('status', PRE_PICKUP_STATUSES)
     .select('id');
 
   if (error) {
@@ -987,7 +925,7 @@ export async function updateUpcomingOrdersAddressBySubscriptionId(
     .from('orders')
     .update(address)
     .eq('subscription_id', subscriptionId)
-    .in('status', ['pending_assignment', 'pickup_scheduled']);
+    .in('status', PRE_PICKUP_STATUSES);
 
   if (error) {
     console.error('[updateUpcomingOrdersAddressBySubscriptionId] Error updating orders:', error);
@@ -1161,8 +1099,8 @@ export async function updateOrderAdminFields(
 }
 
 /**
- * Admin price override. Same fields as updateOrderLaundryDetails, without
- * the cleaner-ownership check. The admin server action owns all status and
+ * Admin price override. Writes the count and price fields of an already counted order.
+ * The admin server action owns all status and
  * payment gating — this is a plain write.
  */
 export async function updateOrderPricingByAdmin(

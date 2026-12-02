@@ -49,11 +49,11 @@ import type {
   SubscriptionFrequency,
   SubscriptionOrderDefaults,
   CustomerEstimate,
-  OrderStatus,
   OrderPromo,
   DeliveryIfAbsent,
   TermsConsent,
 } from "@/types/database";
+import { PRE_PICKUP_STATUSES } from "@/lib/utils/order-status";
 import type { OrderSelection } from "@/types/order-flow";
 
 export interface CreateSubscriptionInput {
@@ -662,8 +662,7 @@ export async function updateOrderSpecialInstructionsAction(
       return { success: false, error: 'Vi fant ikke bestillingen. Last siden på nytt og prøv igjen.' };
     }
 
-    const editableStatuses: OrderStatus[] = ['pending_assignment', 'pickup_scheduled'];
-    if (!editableStatuses.includes(order.status)) {
+    if (!PRE_PICKUP_STATUSES.includes(order.status)) {
       return {
         success: false,
         error: 'Kan ikke redigere instruksjoner etter henting'
@@ -783,8 +782,7 @@ export async function updateOrderSelectionAction(
       return { success: false, error: 'Vi fant ikke bestillingen. Last siden på nytt og prøv igjen.' };
     }
 
-    const editableStatuses: OrderStatus[] = ['pending_assignment', 'pickup_scheduled'];
-    if (!editableStatuses.includes(order.status)) {
+    if (!PRE_PICKUP_STATUSES.includes(order.status)) {
       return {
         success: false,
         error: 'Kan ikke endre bestillingen etter henting'
@@ -896,8 +894,7 @@ export async function updateOrderAddressAction(
       return { success: false, error: 'Vi fant ikke bestillingen. Last siden på nytt og prøv igjen.' };
     }
 
-    const editableStatuses: OrderStatus[] = ['pending_assignment', 'pickup_scheduled'];
-    if (!editableStatuses.includes(order.status)) {
+    if (!PRE_PICKUP_STATUSES.includes(order.status)) {
       return {
         success: false,
         error: 'Kan ikke endre adresse etter henting'
@@ -1006,8 +1003,7 @@ export async function cancelOrderAction(
     }
 
     // Verify order status is cancellable
-    const cancellableStatuses: OrderStatus[] = ['pending_assignment', 'pickup_scheduled'];
-    if (!cancellableStatuses.includes(order.status)) {
+    if (!PRE_PICKUP_STATUSES.includes(order.status)) {
       return {
         success: false,
         error: 'Bestillingen kan ikke lenger kanselleres. Last siden på nytt for å se status.'
@@ -1124,8 +1120,7 @@ export async function updateOrderPickupDateAction(
     }
 
     // Verify order status is editable
-    const editableStatuses: OrderStatus[] = ['pending_assignment', 'pickup_scheduled'];
-    if (!editableStatuses.includes(order.status)) {
+    if (!PRE_PICKUP_STATUSES.includes(order.status)) {
       return {
         success: false,
         error: 'Kan ikke endre hentedato etter at ordren er hentet'

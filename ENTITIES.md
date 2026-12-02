@@ -357,8 +357,8 @@
     - **Default:** `false`
 - **Pricing (Calculated by cleaner after pickup):**
   - `actual_weight_kg` (decimal, nullable) - Actual weight after pickup
-  - `pricing_notes` (text, nullable) - Cleaner's pricing explanation/notes
-  - `price_calculated_at` (timestamp, nullable) - When cleaner calculated the price
+  - `pricing_notes` (text, nullable) - The cleaner's note to the customer from the wash count (max 500 characters), or the admin's note from a price override; shown to the customer
+  - `price_calculated_at` (timestamp, nullable) - When the wash was counted (or the price last overridden)
   - `total_cost_ore` (integer, nullable) - Total order cost in øre
     - **Default:** `NULL` (cleaner sets after weighing)
     - **Note:** Cleaner calculates based on weight, ironing, and other factors
@@ -377,8 +377,13 @@
     - **Note:** Used during reassignment to prevent offering order to same cleaner again
   - `assigned_at` (timestamp, nullable) - Cleaner assignment timestamp
   - `picked_up_at` (timestamp, nullable) - Actual pickup timestamp
-  - `in_cleaning_at` (timestamp, nullable) - When the laundry reached the cleaner (set together with picked_up_at when the cleaner picks up)
-  - `ready_for_delivery_at` (timestamp, nullable) - When cleaner marked laundry as ready
+  - `awaiting_price_approval_at` (timestamp, nullable) - When the price started waiting for the customer's approval (not entered yet)
+  - `price_declined_at` (timestamp, nullable) - When the customer declined the price (not entered yet)
+  - `ready_to_wash_at` (timestamp, nullable) - When the wash was counted and priced
+  - `in_cleaning_at` (timestamp, nullable) - When the cleaner started the wash
+  - `in_ironing_at` (timestamp, nullable) - When the ironing started (not entered yet)
+  - `returned_unwashed` (boolean, default false) - The laundry is delivered back unwashed because the customer declined the price (not set yet)
+  - `ready_for_delivery_at` (timestamp, nullable) - When cleaner marked laundry as ready. Each status timestamp is stamped on entry; when a status is entered again the latest entry wins.
   - `out_for_delivery_at` (timestamp, nullable) - When a driver collected from the cleaner (dormant driver flow only)
   - `completed_at` (timestamp, nullable) - Order completion timestamp
   - `cancelled_at` (timestamp, nullable) - Cancellation timestamp
@@ -564,6 +569,27 @@
 - Written only by `submitEvaluationAction` with the service role; RLS is enabled with no policies and anon/authenticated hold no grants.
 - The cleaner rating is derived, not stored: `getCleanerRating` averages `answers.satisfaction` over the evaluations of orders with that `cleaner_id`. The cleaner sees it from 3 ratings (`CLEANER_RATING_MIN_COUNT`).
 
+### OrderEvent
+
+**Description:** The order feed (table `order_events`): one row for every status change and every decision on an order. Shown as a timeline to the admin, the cleaner and the customer.
+
+**Fields:**
+
+- `id` (UUID, PK)
+- `order_id` (UUID, FK → orders, ON DELETE CASCADE)
+- `type` (text) - `status_changed`, `wash_counted`, `price_overridden`, `price_approved`, `price_declined`, `returned_unwashed`, `delivery_date_changed`
+- `actor_role` (text) - `customer`, `cleaner`, `admin` or `system` (CHECK constraint)
+- `actor_user_id` (UUID, nullable) - `users.id` of the person; NULL for `system`
+- `data` (JSONB) - Per type, shapes in `src/lib/config/order-events.ts`: `status_changed` `{ from, to }`; `wash_counted` `{ wash_loads, ironed_bedding_sets, full_price_ore, discount_ore, total_cost_ore, note, needs_approval }`; `price_overridden` `{ wash_loads, ironed_bedding_sets, total_cost_ore, note }`; `price_approved` `{}`; `price_declined` `{ choice, message }`; `returned_unwashed` `{}`; `delivery_date_changed` `{ from, to }`
+- `created_at` (timestamp)
+
+**Notes:**
+
+- `status_changed` rows are written by the trigger `log_order_status_change` (AFTER INSERT OR UPDATE OF status ON orders), never by application code. Everything else is written with `addOrderEvent` (`lib/database/order-events.ts`).
+- Service role only: RLS is enabled with no policies and anon/authenticated hold no grants.
+- Never stores a name or an e-mail address. The cleaner's note and the customer's message are stored as written.
+- Index on `(order_id, created_at)`; the feed is read oldest first.
+
 ### RateLimitHit
 
 **Description:** Fixed-window counters behind `isRateLimited` (`lib/utils/rate-limit.ts`). Not linked to any entity; rows older than a day are deleted by `rate_limit_hit` on every call.
@@ -662,12 +688,18 @@
 
 - `pending_assignment` - Waiting for cleaner assignment (edge case: no available cleaners)
 - `pickup_scheduled` - Cleaner assigned and pickup scheduled
-- `picked_up` - Laundry picked up from customer, in transit to cleaner (driver flow only)
-- `in_cleaning` - Laundry with the cleaner, being washed
+- `picked_up` - Laundry picked up, at the cleaner, not counted yet
+- `awaiting_price_approval` - Counted; the price is above the customer's estimate and waits for the customer (not entered yet)
+- `price_declined` - The customer declined the price with a message (not entered yet)
+- `ready_to_wash` - Counted and priced, the wash is not started
+- `in_cleaning` - Being washed
+- `in_ironing` - Washed, being ironed (not entered yet)
 - `ready_for_delivery` - Laundry cleaned and charged, ready to be delivered
 - `out_for_delivery` - Driver collected from cleaner, en route to customer (driver flow only)
 - `completed` - Clean laundry delivered to customer (final state)
 - `cancelled` - Order cancelled (final state)
+
+Groups of statuses used in code (`PRE_PICKUP_STATUSES`, `AT_CLEANER_STATUSES`, …) are defined once in `src/lib/utils/order-status.ts`.
 
 ### PromoDiscountType
 

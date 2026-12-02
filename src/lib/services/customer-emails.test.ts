@@ -11,6 +11,7 @@ vi.mock('@/lib/email/send', () => ({
 vi.mock('@/lib/email/customer-emails', () => ({
   buildOrderConfirmationEmail: vi.fn(() => ({ subject: 'Bekreftet', text: 'tekst', html: '<p>html</p>' })),
   buildPriceReceiptEmail: vi.fn(() => ({ subject: 'Pris', text: 'tekst', html: '<p>html</p>' })),
+  buildWashCountedEmail: vi.fn(() => ({ subject: 'Talt opp', text: 'tekst', html: '<p>html</p>' })),
   buildOrderDeliveredEmail: vi.fn(() => ({ subject: 'Levert', text: 'tekst', html: '<p>html</p>' })),
   buildEvaluationRequestEmail: vi.fn(() => ({ subject: 'Evaluering', text: 'tekst', html: '<p>html</p>' })),
   buildOrderPickedUpEmail: vi.fn(() => ({ subject: 'Hentet', text: 'tekst', html: '<p>html</p>' })),
@@ -25,8 +26,8 @@ import { getActiveOrdersBySubscriptionId, getOrderForCustomerEmail } from '@/lib
 import { needsFullEvaluation } from '@/lib/database/evaluations';
 import { getPaymentById, getPaymentsByOrderId } from '@/lib/database/payments';
 import { sendEmail } from '@/lib/email/send';
-import { buildCleanerConfirmedEmail, buildOrderCancelledEmail, buildPickupRescheduledEmail, buildOrderConfirmationEmail, buildOrderDeliveredEmail, buildEvaluationRequestEmail, buildOrderPickedUpEmail, buildPaymentFailedEmail, buildPickupReminderEmail, buildPriceReceiptEmail } from '@/lib/email/customer-emails';
-import { sendCleanerConfirmedEmail, sendOrderCancelledEmail, sendPickupRescheduledEmail, sendOrderConfirmationEmail, sendOrderDeliveredEmail, sendEvaluationRequestEmail, sendOrderPickedUpEmail, sendPaymentFailedEmail, sendPickupReminderEmail, sendPriceReceiptEmail } from './customer-emails';
+import { buildCleanerConfirmedEmail, buildOrderCancelledEmail, buildPickupRescheduledEmail, buildOrderConfirmationEmail, buildOrderDeliveredEmail, buildEvaluationRequestEmail, buildOrderPickedUpEmail, buildPaymentFailedEmail, buildPickupReminderEmail, buildPriceReceiptEmail, buildWashCountedEmail } from '@/lib/email/customer-emails';
+import { sendCleanerConfirmedEmail, sendOrderCancelledEmail, sendPickupRescheduledEmail, sendOrderConfirmationEmail, sendOrderDeliveredEmail, sendEvaluationRequestEmail, sendOrderPickedUpEmail, sendPaymentFailedEmail, sendPickupReminderEmail, sendPriceReceiptEmail, sendWashCountedEmail } from './customer-emails';
 import type { OrderForCustomerEmail } from '@/lib/database/orders';
 
 const m = (fn: unknown) => fn as Mock;
@@ -128,6 +129,67 @@ describe('sendPriceReceiptEmail', () => {
     m(sendEmail).mockRejectedValue(new Error('boom'));
 
     await expect(sendPriceReceiptEmail('ord-1', null)).resolves.toBeUndefined();
+  });
+});
+
+describe('sendWashCountedEmail', () => {
+  it('builds and sends the count e-mail keyed on the wash_counted event', async () => {
+    await sendWashCountedEmail('ord-1', 'ev-1');
+
+    expect(getOrderForCustomerEmail).toHaveBeenCalledWith('ord-1');
+    expect(buildWashCountedEmail).toHaveBeenCalledWith(ORDER, { appUrl: 'https://nooracare.no' });
+    expect(sendEmail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: ['kari@example.com'],
+        subject: 'Talt opp',
+        idempotencyKey: 'wash-counted/ev-1',
+      })
+    );
+  });
+
+  it('falls back to the order id when the event could not be stored', async () => {
+    await sendWashCountedEmail('ord-1', null);
+
+    expect(sendEmail).toHaveBeenCalledWith(
+      expect.objectContaining({ idempotencyKey: 'wash-counted/order-ord-1' })
+    );
+  });
+
+  it('is always sent, also when the customer has turned every optional e-mail off', async () => {
+    m(getOrderForCustomerEmail).mockResolvedValue({
+      ...ORDER,
+      customer: {
+        ...ORDER.customer,
+        email_preferences: {
+          cleaner_confirmed: false,
+          pickup_reminder: false,
+          picked_up: false,
+          delivered: false,
+          evaluation: false,
+        },
+      },
+    });
+
+    await sendWashCountedEmail('ord-1', 'ev-1');
+
+    expect(sendEmail).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends nothing when the order is not found', async () => {
+    m(getOrderForCustomerEmail).mockResolvedValue(null);
+
+    await sendWashCountedEmail('ord-x', 'ev-1');
+
+    expect(sendEmail).not.toHaveBeenCalled();
+  });
+
+  it('never throws when the database helper rejects or the send is rejected', async () => {
+    m(getOrderForCustomerEmail).mockRejectedValue(new Error('db down'));
+    await expect(sendWashCountedEmail('ord-1', 'ev-1')).resolves.toBeUndefined();
+
+    m(getOrderForCustomerEmail).mockResolvedValue(ORDER);
+    m(sendEmail).mockResolvedValue({ ok: false, error: 'Resend responded 500' });
+    await expect(sendWashCountedEmail('ord-1', 'ev-1')).resolves.toBeUndefined();
   });
 });
 

@@ -8,7 +8,7 @@ import {
   assignCleanerToPendingOrder,
   declineOrder,
   getOrderByPaymentAgreementId,
-  updateOrderLaundryDetails,
+  updateOrderStatusGuarded,
 } from './orders';
 
 const m = (fn: unknown) => fn as Mock;
@@ -142,71 +142,59 @@ describe('assignCleanerToPendingOrder', () => {
   });
 });
 
-describe('updateOrderLaundryDetails — cleaner-facing error texts', () => {
-  // read:  from('orders').select('cleaner_id, status').eq('id', id).single()
-  // write: from('orders').update({...}).eq('id', id).select().single()
-  const readSingle = vi.fn();
-  const readEq = vi.fn(() => ({ single: readSingle }));
-  const select = vi.fn(() => ({ eq: readEq }));
-  const writeSingle = vi.fn();
-  const writeSelect = vi.fn(() => ({ single: writeSingle }));
-  const writeEq = vi.fn(() => ({ select: writeSelect }));
-  const update = vi.fn(() => ({ eq: writeEq }));
-
-  const details = {
-    wash_loads: 2,
-    ironing_details: null,
-    total_cost_ore: 59800,
-    cleaner_payout_ore: 41860,
-  };
+describe('updateOrderStatusGuarded', () => {
+  // from('orders').update({...}).eq('id', id).eq('status', from).select().maybeSingle()
+  const maybeSingle = vi.fn();
+  const select = vi.fn(() => ({ maybeSingle }));
+  const eqStatus = vi.fn(() => ({ select }));
+  const eqId = vi.fn(() => ({ eq: eqStatus }));
+  const update = vi.fn(() => ({ eq: eqId }));
 
   beforeEach(() => {
     vi.clearAllMocks();
-    m(createAdminClient).mockReturnValue({ from: vi.fn(() => ({ select, update })) });
+    m(createAdminClient).mockReturnValue({ from: vi.fn(() => ({ update })) });
+    maybeSingle.mockResolvedValue({ data: { id: 'ord-1' }, error: null });
   });
 
-  it('answers in Norwegian when the order does not exist', async () => {
-    readSingle.mockResolvedValue({ data: null, error: { message: 'no rows' } });
+  it('stamps the timestamp of each new status', async () => {
+    await updateOrderStatusGuarded('ord-1', 'picked_up', 'awaiting_price_approval');
+    await updateOrderStatusGuarded('ord-1', 'awaiting_price_approval', 'price_declined');
+    await updateOrderStatusGuarded('ord-1', 'in_cleaning', 'in_ironing');
 
-    const result = await updateOrderLaundryDetails('ord-1', 'cl-1', details);
-
-    expect(result).toEqual({ data: null, error: 'Vi fant ikke ordren. Last siden på nytt og prøv igjen.' });
-    expect(update).not.toHaveBeenCalled();
+    expect(update).toHaveBeenNthCalledWith(1, {
+      status: 'awaiting_price_approval',
+      awaiting_price_approval_at: expect.any(String),
+    });
+    expect(update).toHaveBeenNthCalledWith(2, {
+      status: 'price_declined',
+      price_declined_at: expect.any(String),
+    });
+    expect(update).toHaveBeenNthCalledWith(3, {
+      status: 'in_ironing',
+      in_ironing_at: expect.any(String),
+    });
   });
 
-  it('answers in Norwegian when the order belongs to another cleaner', async () => {
-    readSingle.mockResolvedValue({ data: { cleaner_id: 'cl-2', status: 'in_cleaning' }, error: null });
+  it('writes the extra fields in the same guarded update', async () => {
+    const result = await updateOrderStatusGuarded('ord-1', 'picked_up', 'ready_to_wash', {
+      wash_loads: 3,
+      total_cost_ore: 101930,
+    });
 
-    const result = await updateOrderLaundryDetails('ord-1', 'cl-1', details);
-
-    expect(result).toEqual({ data: null, error: 'Ordren er ikke lenger tildelt deg. Last siden på nytt.' });
-    expect(update).not.toHaveBeenCalled();
+    expect(result).toEqual({ id: 'ord-1' });
+    expect(update).toHaveBeenCalledWith({
+      wash_loads: 3,
+      total_cost_ore: 101930,
+      status: 'ready_to_wash',
+      ready_to_wash_at: expect.any(String),
+    });
+    expect(eqId).toHaveBeenCalledWith('id', 'ord-1');
+    expect(eqStatus).toHaveBeenCalledWith('status', 'picked_up');
   });
 
-  it.each(['completed', 'cancelled'])('answers in Norwegian for a %s order', async (status) => {
-    readSingle.mockResolvedValue({ data: { cleaner_id: 'cl-1', status }, error: null });
+  it('returns null when the order is no longer in the from-status', async () => {
+    maybeSingle.mockResolvedValue({ data: null, error: null });
 
-    const result = await updateOrderLaundryDetails('ord-1', 'cl-1', details);
-
-    expect(result).toEqual({ data: null, error: 'Ordren er fullført eller kansellert og kan ikke endres.' });
-    expect(update).not.toHaveBeenCalled();
-  });
-
-  it('never returns the raw database message when the write fails', async () => {
-    readSingle.mockResolvedValue({ data: { cleaner_id: 'cl-1', status: 'in_cleaning' }, error: null });
-    writeSingle.mockResolvedValue({ data: null, error: { message: 'duplicate key value violates unique constraint' } });
-
-    const result = await updateOrderLaundryDetails('ord-1', 'cl-1', details);
-
-    expect(result).toEqual({ data: null, error: 'Kunne ikke lagre vaskdetaljene. Prøv igjen.' });
-  });
-
-  it('returns the updated order when the write succeeds', async () => {
-    readSingle.mockResolvedValue({ data: { cleaner_id: 'cl-1', status: 'in_cleaning' }, error: null });
-    writeSingle.mockResolvedValue({ data: { id: 'ord-1', wash_loads: 2 }, error: null });
-
-    const result = await updateOrderLaundryDetails('ord-1', 'cl-1', details);
-
-    expect(result).toEqual({ data: { id: 'ord-1', wash_loads: 2 }, error: null });
+    await expect(updateOrderStatusGuarded('ord-1', 'picked_up', 'ready_to_wash')).resolves.toBeNull();
   });
 });

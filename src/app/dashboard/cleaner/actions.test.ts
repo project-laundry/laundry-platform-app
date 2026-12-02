@@ -11,7 +11,6 @@ vi.mock('@/lib/database/orders', () => ({
   getOrderById: vi.fn(),
   declineOrder: vi.fn(),
   assignCleanerToPendingOrder: vi.fn(),
-  updateOrderLaundryDetails: vi.fn(),
   updateOrderStatusGuarded: vi.fn(),
   getOrderByIdAndCleanerId: vi.fn(),
 }));
@@ -21,6 +20,7 @@ vi.mock('@/lib/services/staff-emails', () => ({
 }));
 vi.mock('@/lib/payments/vipps/service', () => ({ createChargeForCompletedOrder: vi.fn() }));
 vi.mock('@/lib/services/complete-order', () => ({ completeDeliveredOrder: vi.fn() }));
+vi.mock('@/lib/services/wash-flow', () => ({ submitWashCount: vi.fn(), startWash: vi.fn() }));
 vi.mock('@/lib/email/admin-mail', () => ({ sendToAdmins: vi.fn() }));
 vi.mock('@/lib/services/customer-emails', () => ({
   sendPriceReceiptEmail: vi.fn(),
@@ -33,7 +33,6 @@ import {
   declineOrder,
   getOrderById,
   getOrderByIdAndCleanerId,
-  updateOrderLaundryDetails,
   updateOrderStatusGuarded,
 } from '@/lib/database/orders';
 import { sendAdminOrderUnassignedEmail, sendCleanerNewOrderEmail } from '@/lib/services/staff-emails';
@@ -41,13 +40,14 @@ import { completeDeliveredOrder } from '@/lib/services/complete-order';
 import { createChargeForCompletedOrder } from '@/lib/payments/vipps/service';
 import { sendOrderPickedUpEmail, sendPriceReceiptEmail } from '@/lib/services/customer-emails';
 import { sendToAdmins } from '@/lib/email/admin-mail';
-import { MAX_WASH_LOADS_PER_ORDER } from '@/lib/config/pricing';
+import { startWash, submitWashCount } from '@/lib/services/wash-flow';
 import {
   declineCleanerOrder,
   markOrderPickedUpAction,
   markOrderDeliveredAction,
   markOrderReadyForDelivery,
-  saveLaundryDetails,
+  startWashAction,
+  submitWashCountAction,
 } from './actions';
 
 const m = (fn: unknown) => fn as Mock;
@@ -62,7 +62,7 @@ beforeEach(() => {
 });
 
 describe('markOrderPickedUpAction', () => {
-  it('moves a pickup straight to in_cleaning, stamping picked_up_at', async () => {
+  it('moves a pickup to picked_up and nothing further', async () => {
     m(getOrderByIdAndCleanerId).mockResolvedValue({
       id: 'ord-1',
       status: 'pickup_scheduled',
@@ -73,12 +73,7 @@ describe('markOrderPickedUpAction', () => {
 
     expect(result).toEqual({ success: true });
     expect(getOrderByIdAndCleanerId).toHaveBeenCalledWith('ord-1', 'cl-1');
-    expect(updateOrderStatusGuarded).toHaveBeenCalledWith(
-      'ord-1',
-      'pickup_scheduled',
-      'in_cleaning',
-      { picked_up_at: expect.any(String) }
-    );
+    expect(updateOrderStatusGuarded).toHaveBeenCalledWith('ord-1', 'pickup_scheduled', 'picked_up');
     expect(sendOrderPickedUpEmail).toHaveBeenCalledWith('ord-1', { showPickupTime: true });
   });
 
@@ -97,7 +92,7 @@ describe('markOrderPickedUpAction', () => {
   it('rejects an order that is not pickup_scheduled', async () => {
     m(getOrderByIdAndCleanerId).mockResolvedValue({
       id: 'ord-1',
-      status: 'in_cleaning',
+      status: 'picked_up',
       scheduled_date: '2026-10-16',
     });
 
@@ -226,34 +221,6 @@ describe('markOrderReadyForDelivery', () => {
     expect(createChargeForCompletedOrder).not.toHaveBeenCalled();
   });
 
-  it('holds the charge and alerts the admins when the price is far above the estimate', async () => {
-    m(getOrderByIdAndCleanerId).mockResolvedValue({
-      ...PRICED_ORDER,
-      wash_loads: 15,
-      total_cost_ore: 460730,
-      promo: null,
-      pricing_notes: null,
-      customer_estimate: {
-        bags: 1,
-        bedding_sets: 0,
-        iron_everyday_items: 0,
-        iron_formal_items: 0,
-        iron_bedding: false,
-        estimated_total_ore: 50000,
-      },
-    });
-
-    const result = await markOrderReadyForDelivery('ord-1');
-
-    expect(result).toEqual({ success: true, chargeHeld: true });
-    expect(updateOrderStatusGuarded).toHaveBeenCalledWith('ord-1', 'in_cleaning', 'ready_for_delivery');
-    expect(createChargeForCompletedOrder).not.toHaveBeenCalled();
-    expect(sendPriceReceiptEmail).not.toHaveBeenCalled();
-    expect(sendToAdmins).toHaveBeenCalledWith(
-      expect.objectContaining({ idempotencyKey: 'price-review/ord-1' })
-    );
-  });
-
   it('rejects an order that is not in_cleaning without charging', async () => {
     m(getOrderByIdAndCleanerId).mockResolvedValue({ ...PRICED_ORDER, status: 'ready_for_delivery' });
 
@@ -265,159 +232,82 @@ describe('markOrderReadyForDelivery', () => {
   });
 });
 
-describe('saveLaundryDetails', () => {
+describe('submitWashCountAction', () => {
+  const PICKED_UP_ORDER = { id: 'ord-1', status: 'picked_up', needs_ironing: false, promo: null };
+  const INPUT = { wash_loads: 3, ironed_bedding_sets: 0, note: 'Mye sengetøy' };
+
   beforeEach(() => {
-    m(updateOrderLaundryDetails).mockResolvedValue({ data: { id: 'ord-1' }, error: null });
+    m(getOrderByIdAndCleanerId).mockResolvedValue(PICKED_UP_ORDER);
+    m(submitWashCount).mockResolvedValue({ success: true });
   });
 
-  it('stamps the cleaner payout next to the price', async () => {
-    m(getOrderByIdAndCleanerId).mockResolvedValue({ id: 'ord-1', status: 'in_cleaning', promo: null });
+  it("hands the cleaner's own order and the input to the count service, as the cleaner", async () => {
+    const result = await submitWashCountAction('ord-1', INPUT);
 
-    const result = await saveLaundryDetails('ord-1', { wash_loads: 3, ironing_details: null });
-
-    expect(result.success).toBe(true);
-    // 3 × 29900 + 10400 + 1830 = 101930; 70 % = 71351
-    expect(updateOrderLaundryDetails).toHaveBeenCalledWith(
-      'ord-1',
-      'cl-1',
-      expect.objectContaining({
-        wash_loads: 3,
-        total_cost_ore: 101930,
-        cleaner_payout_ore: 71351,
-        promo: null,
-      })
-    );
-  });
-
-  it('keeps the payout on the full price when a promo reduces the charge', async () => {
-    m(getOrderByIdAndCleanerId).mockResolvedValue({
-      id: 'ord-1',
-      status: 'in_cleaning',
-      promo: {
-        promo_code_id: 'pc-1',
-        code: 'HALV',
-        discount_type: 'percentage',
-        discount_value: 50,
-        max_discount_ore: null,
-      },
+    expect(result).toEqual({ success: true });
+    expect(getOrderByIdAndCleanerId).toHaveBeenCalledWith('ord-1', 'cl-1');
+    expect(submitWashCount).toHaveBeenCalledWith(PICKED_UP_ORDER, INPUT, {
+      role: 'cleaner',
+      userId: 'user-1',
     });
-
-    const result = await saveLaundryDetails('ord-1', { wash_loads: 3, ironing_details: null });
-
-    expect(result.success).toBe(true);
-    expect(updateOrderLaundryDetails).toHaveBeenCalledWith(
-      'ord-1',
-      'cl-1',
-      expect.objectContaining({
-        total_cost_ore: 50965,
-        cleaner_payout_ore: 71351,
-        promo: expect.objectContaining({ code: 'HALV', discount_ore: 50965 }),
-      })
-    );
   });
 
-  it('refuses once the order is no longer in_cleaning', async () => {
-    m(getOrderByIdAndCleanerId).mockResolvedValue({ id: 'ord-1', status: 'ready_for_delivery', promo: null });
+  it('passes a refusal from the service through', async () => {
+    m(submitWashCount).mockResolvedValue({ success: false, error: 'Du må registrere minst ett vask' });
 
-    const result = await saveLaundryDetails('ord-1', { wash_loads: 3, ironing_details: null });
+    const result = await submitWashCountAction('ord-1', { ...INPUT, wash_loads: 0 });
+
+    expect(result).toEqual({ success: false, error: 'Du må registrere minst ett vask' });
+  });
+
+  it("rejects another cleaner's order", async () => {
+    m(getOrderByIdAndCleanerId).mockResolvedValue(null);
+
+    const result = await submitWashCountAction('ord-1', INPUT);
+
+    expect(result).toEqual({ success: false, error: 'Ordre ikke funnet eller ikke tildelt deg' });
+    expect(submitWashCount).not.toHaveBeenCalled();
+  });
+
+  it('rejects when not logged in', async () => {
+    getUser.mockResolvedValue({ data: { user: null } });
+
+    const result = await submitWashCountAction('ord-1', INPUT);
+
+    expect(result).toEqual({ success: false, error: 'Ikke autentisert' });
+    expect(submitWashCount).not.toHaveBeenCalled();
+  });
+});
+
+describe('startWashAction', () => {
+  beforeEach(() => {
+    m(getOrderByIdAndCleanerId).mockResolvedValue({ id: 'ord-1', status: 'ready_to_wash' });
+    m(startWash).mockResolvedValue({ success: true });
+  });
+
+  it("starts the wash of the cleaner's own order", async () => {
+    const result = await startWashAction('ord-1');
+
+    expect(result).toEqual({ success: true });
+    expect(getOrderByIdAndCleanerId).toHaveBeenCalledWith('ord-1', 'cl-1');
+    expect(startWash).toHaveBeenCalledWith('ord-1');
+  });
+
+  it('passes a refusal from the service through', async () => {
+    m(startWash).mockResolvedValue({ success: false, error: 'Ordren er ikke klar til vask — last siden på nytt' });
+
+    const result = await startWashAction('ord-1');
+
+    expect(result).toEqual({ success: false, error: 'Ordren er ikke klar til vask — last siden på nytt' });
+  });
+
+  it("rejects another cleaner's order", async () => {
+    m(getOrderByIdAndCleanerId).mockResolvedValue(null);
+
+    const result = await startWashAction('ord-1');
 
     expect(result.success).toBe(false);
-    expect(updateOrderLaundryDetails).not.toHaveBeenCalled();
-  });
-
-  it.each([
-    ['more loads than the per-order maximum', MAX_WASH_LOADS_PER_ORDER + 1],
-    ['a fractional load count', 2.5],
-    ['NaN', Number.NaN],
-  ])('rejects %s without saving a price', async (_label, washLoads) => {
-    m(getOrderByIdAndCleanerId).mockResolvedValue({ id: 'ord-1', status: 'in_cleaning', promo: null });
-
-    const result = await saveLaundryDetails('ord-1', { wash_loads: washLoads, ironing_details: null });
-
-    expect(result.success).toBe(false);
-    expect(updateOrderLaundryDetails).not.toHaveBeenCalled();
-  });
-
-  it('accepts exactly the per-order maximum', async () => {
-    m(getOrderByIdAndCleanerId).mockResolvedValue({ id: 'ord-1', status: 'in_cleaning', promo: null });
-
-    const result = await saveLaundryDetails('ord-1', {
-      wash_loads: MAX_WASH_LOADS_PER_ORDER,
-      ironing_details: null,
-    });
-
-    expect(result.success).toBe(true);
-  });
-
-  it('prices the ironed bedding sets when the customer ordered ironing', async () => {
-    m(getOrderByIdAndCleanerId).mockResolvedValue({
-      id: 'ord-1',
-      status: 'in_cleaning',
-      promo: null,
-      needs_ironing: true,
-    });
-
-    const result = await saveLaundryDetails('ord-1', {
-      wash_loads: 2,
-      ironing_details: { everyday: 5, shirts_dresses: 3, bedding: 2 },
-    });
-
-    expect(result.success).toBe(true);
-    // 2 × 29900 + 2 × 5000 + 10400 + 1830 = 82030; 70 % = 57421.
-    // The clothes counts are dropped: only bedding ironing is offered.
-    expect(updateOrderLaundryDetails).toHaveBeenCalledWith(
-      'ord-1',
-      'cl-1',
-      expect.objectContaining({
-        wash_loads: 2,
-        ironing_details: { everyday: 0, shirts_dresses: 0, bedding: 2 },
-        total_cost_ore: 82030,
-        cleaner_payout_ore: 57421,
-      })
-    );
-  });
-
-  it('never prices ironing the customer did not order', async () => {
-    m(getOrderByIdAndCleanerId).mockResolvedValue({
-      id: 'ord-1',
-      status: 'in_cleaning',
-      promo: null,
-      needs_ironing: false,
-    });
-
-    const result = await saveLaundryDetails('ord-1', {
-      wash_loads: 2,
-      ironing_details: { everyday: 0, shirts_dresses: 0, bedding: 2 },
-    });
-
-    expect(result.success).toBe(true);
-    // 2 × 29900 + 10400 + 1830 = 72030
-    expect(updateOrderLaundryDetails).toHaveBeenCalledWith(
-      'ord-1',
-      'cl-1',
-      expect.objectContaining({ ironing_details: null, total_cost_ore: 72030 })
-    );
-  });
-
-  it.each([
-    ['more ironed sets than the cap', MAX_WASH_LOADS_PER_ORDER + 1],
-    ['a fractional count', 1.5],
-    ['a negative count', -1],
-  ])('rejects %s without saving a price', async (_label, bedding) => {
-    m(getOrderByIdAndCleanerId).mockResolvedValue({
-      id: 'ord-1',
-      status: 'in_cleaning',
-      promo: null,
-      needs_ironing: true,
-    });
-
-    const result = await saveLaundryDetails('ord-1', {
-      wash_loads: 2,
-      ironing_details: { everyday: 0, shirts_dresses: 0, bedding },
-    });
-
-    expect(result.success).toBe(false);
-    expect(updateOrderLaundryDetails).not.toHaveBeenCalled();
+    expect(startWash).not.toHaveBeenCalled();
   });
 });
 

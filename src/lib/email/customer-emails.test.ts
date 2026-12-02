@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { OrderForCustomerEmail } from '@/lib/database/orders';
-import { buildCleanerConfirmedEmail, buildOrderCancelledEmail, buildPickupRescheduledEmail, buildOrderConfirmationEmail, buildOrderPickedUpEmail, buildPickupReminderEmail, buildPaymentFailedEmail, buildOrderDeliveredEmail, buildEvaluationRequestEmail, buildPriceReceiptEmail, formatKrExact, formatLongDate } from './customer-emails';
+import { buildCleanerConfirmedEmail, buildOrderCancelledEmail, buildPickupRescheduledEmail, buildOrderConfirmationEmail, buildOrderPickedUpEmail, buildPickupReminderEmail, buildPaymentFailedEmail, buildOrderDeliveredEmail, buildEvaluationRequestEmail, buildPriceReceiptEmail, buildWashCountedEmail, formatKrExact, formatLongDate } from './customer-emails';
 
 const OPTIONS = { appUrl: 'https://nooracare.no/' };
 
@@ -45,9 +45,14 @@ const ORDER: OrderForCustomerEmail = {
   declined_by_cleaner_ids: null,
   assigned_at: null,
   picked_up_at: null,
+  awaiting_price_approval_at: null,
+  price_declined_at: null,
+  ready_to_wash_at: null,
   in_cleaning_at: null,
+  in_ironing_at: null,
   ready_for_delivery_at: null,
   out_for_delivery_at: null,
+  returned_unwashed: false,
   completed_at: null,
   cancelled_at: null,
   cancellation_reason: null,
@@ -232,11 +237,14 @@ const PRICED_ORDER: OrderForCustomerEmail = {
   promo: WELCOME_PROMO,
 };
 
-describe('buildPriceReceiptEmail', () => {
-  it('lists the price lines, the promo deduction and the Vipps reference, without the checkout estimate', () => {
-    const { subject, text } = buildPriceReceiptEmail(PRICED_ORDER, { provider_reference: 'chr-1' }, OPTIONS);
+describe('buildWashCountedEmail', () => {
+  const COUNTED_ORDER: OrderForCustomerEmail = { ...PRICED_ORDER, status: 'ready_to_wash' };
 
-    expect(subject).toBe('Prisen er satt – 576,24 kr for bestilling #ABC123');
+  it('lists the count, the price lines, the promo deduction and the note, without the checkout estimate', () => {
+    const { subject, text, html } = buildWashCountedEmail(COUNTED_ORDER, OPTIONS);
+
+    expect(subject).toBe('Vasken er talt opp – 576,24 kr for bestilling #ABC123');
+    expect(text).toContain('Renseren har talt opp vasken din.');
     expect(text).toContain('BESTILLING #ABC123');
     expect(text).toContain('Vask – 2 maskiner à 299 kr: 598 kr');
     expect(text).toContain('Henting og levering: 104 kr');
@@ -244,52 +252,92 @@ describe('buildPriceReceiptEmail', () => {
     expect(text).toContain('Rabatt (WELCOME): −144,06 kr');
     expect(text).toContain('Totalt: 576,24 kr');
     expect(text).not.toContain('Minstepris');
-    expect(text).toContain('Den endelige prisen er basert på hvor mye tøy du faktisk sendte.');
     expect(text).not.toMatch(/estimat/i);
     expect(text).toContain('Fra renseren: «Mye sengetøy, delt i to maskiner»');
-    expect(text).toContain('576,24 kr trekkes automatisk via Vipps-avtalen din');
-    expect(text).toContain('Vipps-referanse: chr-1');
-    expect(text).not.toContain('Veid');
+    expect(text).toContain('576,24 kr trekkes via Vipps-avtalen din når tøyet er ferdig vasket');
+    expect(text).toContain('https://nooracare.no/orders/details/ord-1');
+    expect(html).toContain('Vasken er talt opp');
   });
 
-  it('shows the minimum when it applied and the weight when recorded', () => {
-    const { text } = buildPriceReceiptEmail(
-      { ...PRICED_ORDER, wash_loads: 1, total_cost_ore: 50000, promo: null, pricing_notes: null, actual_weight_kg: 4.5 },
-      { provider_reference: 'chr-2' },
+  it('shows the ironing line and the minimum when they apply, and no note line without a note', () => {
+    const ironed = buildWashCountedEmail(
+      {
+        ...COUNTED_ORDER,
+        ironing_details: { everyday: 0, shirts_dresses: 0, bedding: 2 },
+        total_cost_ore: 82030,
+        promo: null,
+        pricing_notes: null,
+      },
       OPTIONS
-    );
+    ).text;
 
-    expect(text).toContain('Vask – 1 maskin à 299 kr: 299 kr');
-    expect(text).toContain('Minstepris per bestilling: 500 kr');
-    expect(text).toContain('Totalt: 500 kr');
-    expect(text).toContain('Veid: 4.5 kg');
-    expect(text).not.toContain('Rabatt');
+    expect(ironed).toContain('Stryking: 100 kr');
+    expect(ironed).toContain('Totalt: 820,30 kr');
+    expect(ironed).not.toContain('Fra renseren');
+
+    const minimum = buildWashCountedEmail(
+      { ...COUNTED_ORDER, wash_loads: 1, total_cost_ore: 50000, promo: null, pricing_notes: '   ' },
+      OPTIONS
+    ).text;
+
+    expect(minimum).toContain('Vask – 1 maskin à 299 kr: 299 kr');
+    expect(minimum).toContain('Minstepris per bestilling: 500 kr');
+    expect(minimum).toContain('Totalt: 500 kr');
+    expect(minimum).not.toContain('Fra renseren');
   });
 
   it('shows only the total when the stored price does not match the formula', () => {
-    const { text } = buildPriceReceiptEmail({ ...PRICED_ORDER, total_cost_ore: 12345, promo: null }, null, OPTIONS);
+    const { text } = buildWashCountedEmail({ ...COUNTED_ORDER, total_cost_ore: 12345, promo: null }, OPTIONS);
 
     expect(text).toContain('Totalt: 123,45 kr');
     expect(text).not.toContain('Servicegebyr');
   });
 
-  it('says nothing is charged for a 0-total order', () => {
-    const { subject, text } = buildPriceReceiptEmail(
-      { ...PRICED_ORDER, total_cost_ore: 0, promo: { ...WELCOME_PROMO, discount_value: 100, discount_ore: 72030 } },
-      null,
+  it('says nothing is drawn for a 0-total order', () => {
+    const { subject, text } = buildWashCountedEmail(
+      { ...COUNTED_ORDER, total_cost_ore: 0, promo: { ...WELCOME_PROMO, discount_value: 100, discount_ore: 72030 } },
       OPTIONS
     );
 
-    expect(subject).toBe('Prisen er satt – 0 kr for bestilling #ABC123');
+    expect(subject).toBe('Vasken er talt opp – 0 kr for bestilling #ABC123');
     expect(text).toContain('Rabatt (WELCOME): −720,30 kr');
     expect(text).toContain('Totalt: 0 kr');
     expect(text).toContain('ingenting trekkes');
-    expect(text).not.toContain('Vipps-referanse');
   });
 });
 
-describe('buildPriceReceiptEmail — delivery section', () => {
+describe('buildPriceReceiptEmail', () => {
   const CHANGE_NOTE = 'Vil du endre dette? Det kan du gjøre på bestillingssiden frem til tøyet er levert.';
+
+  it('is short: laundry done, the amount sent to Vipps and the reference — no price lines, no note', () => {
+    const { subject, text } = buildPriceReceiptEmail(PRICED_ORDER, { provider_reference: 'chr-1' }, OPTIONS);
+
+    expect(subject).toBe('Tøyet ditt er ferdig vasket – bestilling #ABC123');
+    expect(text).toContain('Tøyet ditt er ferdig vasket og klart for levering.');
+    expect(text).toContain('Betalingen på 576,24 kr for bestilling #ABC123 er sendt til Vipps.');
+    expect(text).toContain('trekkes automatisk via Vipps-avtalen din i løpet av et par dager');
+    expect(text).toContain('Vipps-referanse: chr-1');
+    expect(text).not.toContain('Servicegebyr');
+    expect(text).not.toContain('Rabatt');
+    expect(text).not.toContain('Fra renseren');
+    expect(text).not.toMatch(/estimat/i);
+  });
+
+  it('says nothing is charged for a 0-total order', () => {
+    const { subject, text } = buildPriceReceiptEmail({ ...PRICED_ORDER, total_cost_ore: 0 }, null, OPTIONS);
+
+    expect(subject).toBe('Tøyet ditt er ferdig vasket – bestilling #ABC123');
+    expect(text).toContain('Du skal ikke betale noe for bestilling #ABC123');
+    expect(text).not.toContain('er sendt til Vipps');
+    expect(text).not.toContain('Vipps-referanse');
+  });
+
+  it('leaves out the reference when the payment row could not be read', () => {
+    const { text } = buildPriceReceiptEmail(PRICED_ORDER, null, OPTIONS);
+
+    expect(text).toContain('er sendt til Vipps');
+    expect(text).not.toContain('Vipps-referanse');
+  });
 
   it('repeats the "leave at the door" choice and the delivery note while the order awaits delivery', () => {
     const { text, html } = buildPriceReceiptEmail(
@@ -325,13 +373,17 @@ describe('buildPriceReceiptEmail — delivery section', () => {
     expect(text).not.toContain(CHANGE_NOTE);
   });
 
-  it('has no delivery section on a re-charge after the order is delivered', () => {
-    const { text } = buildPriceReceiptEmail(
+  it('is a plain payment notice on a re-charge after the order is delivered', () => {
+    const { subject, text } = buildPriceReceiptEmail(
       { ...PRICED_ORDER, status: 'completed', delivery_if_absent: 'leave_at_door', delivery_instructions: 'Sett posen i boden' },
       { provider_reference: 'chr-2' },
       OPTIONS
     );
 
+    expect(subject).toBe('Betalingen er sendt til Vipps – bestilling #ABC123');
+    expect(text).toContain('Betalingen på 576,24 kr for bestilling #ABC123 er sendt til Vipps.');
+    expect(text).toContain('Vipps-referanse: chr-2');
+    expect(text).not.toContain('ferdig vasket');
     expect(text).not.toContain('Hvis du ikke er hjemme');
     expect(text).not.toContain('Din beskjed om levering');
     expect(text).not.toContain(CHANGE_NOTE);
@@ -533,9 +585,8 @@ const PICKED_UP_ORDER: OrderForCustomerEmail = {
   subscription_id: null,
   subscription: null,
   cleaner_id: 'cl-1',
-  status: 'in_cleaning',
+  status: 'picked_up',
   picked_up_at: '2026-10-24T12:32:00.000Z',
-  in_cleaning_at: '2026-10-24T12:32:00.000Z',
   cleaner: { display_name: 'Ola Hansen' },
 };
 

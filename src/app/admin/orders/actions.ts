@@ -13,6 +13,15 @@ import {
 } from '@/lib/database/orders';
 import { completeDeliveredOrder } from '@/lib/services/complete-order';
 import { markOrderReadyAndCharge } from '@/lib/services/ready-order';
+import { startWash, submitWashCount, type WashCountInput } from '@/lib/services/wash-flow';
+import { addOrderEvent } from '@/lib/database/order-events';
+import {
+  ADMIN_PRICEABLE_STATUSES,
+  AT_CLEANER_STATUSES,
+  CHARGED_STATUSES,
+  DELIVERY_STATUSES,
+  PRE_PICKUP_STATUSES,
+} from '@/lib/utils/order-status';
 import {
   sendCleanerConfirmedEmail,
   sendOrderCancelledEmail,
@@ -50,9 +59,6 @@ export interface AssignCleanerResult {
   error?: string;
 }
 
-/** Statuses an admin may (re)assign — only before the laundry is picked up. */
-const ASSIGNABLE_STATUSES = ['pending_assignment', 'pickup_scheduled'] as const;
-
 /**
  * Assign or reassign a cleaner to an order.
  *
@@ -81,7 +87,7 @@ export async function assignCleanerAction(
     return { success: false, error: 'Ordren ble ikke funnet' };
   }
 
-  if (!(ASSIGNABLE_STATUSES as readonly string[]).includes(order.status)) {
+  if (!PRE_PICKUP_STATUSES.includes(order.status)) {
     return { success: false, error: 'Ordren kan ikke tildeles etter at den er hentet' };
   }
 
@@ -129,21 +135,6 @@ export interface UpdateOrderDetailsResult {
   error?: string;
 }
 
-/** Statuses where the laundry is not yet picked up — every field is editable. */
-const FULLY_EDITABLE_STATUSES = ['pending_assignment', 'pickup_scheduled'] as const;
-
-/**
- * Statuses where the laundry is in progress: the pickup already happened, so
- * scheduled_date is locked, but the delivery estimate and address can still
- * be corrected.
- */
-const IN_PROGRESS_STATUSES = [
-  'picked_up',
-  'in_cleaning',
-  'ready_for_delivery',
-  'out_for_delivery',
-] as const;
-
 const ISO_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
 /**
@@ -170,8 +161,11 @@ export async function updateOrderDetailsAction(
     return { success: false, error: 'Ordren ble ikke funnet' };
   }
 
-  const fullyEditable = (FULLY_EDITABLE_STATUSES as readonly string[]).includes(order.status);
-  const inProgress = (IN_PROGRESS_STATUSES as readonly string[]).includes(order.status);
+  // Not picked up yet: every field is editable. Picked up and not delivered:
+  // scheduled_date is locked, the delivery estimate and the address are not.
+  const fullyEditable = PRE_PICKUP_STATUSES.includes(order.status);
+  const inProgress =
+    AT_CLEANER_STATUSES.includes(order.status) || DELIVERY_STATUSES.includes(order.status);
   if (!fullyEditable && !inProgress) {
     return { success: false, error: 'Fullførte og kansellerte ordre kan ikke endres' };
   }
@@ -253,17 +247,16 @@ export interface AdminLogisticsResult {
 
 /**
  * Admin fallback when the cleaner forgot to tap «Jeg har hentet tøyet».
- * Same transition as the cleaner's markOrderPickedUpAction. The guarded
- * write is the status check, so a stale page can't move the wrong order.
+ * Same transition as the cleaner's markOrderPickedUpAction
+ * (pickup_scheduled → picked_up). The guarded write is the status check, so a
+ * stale page can't move the wrong order.
  * Sends the customer the "laundry picked up" e-mail, without a pickup time.
  */
 export async function adminMarkPickedUpAction(orderId: string): Promise<AdminLogisticsResult> {
   const { error: authError } = await assertRole(['admin']);
   if (authError) return { success: false, error: authError };
 
-  const updated = await updateOrderStatusGuarded(orderId, 'pickup_scheduled', 'in_cleaning', {
-    picked_up_at: new Date().toISOString(),
-  });
+  const updated = await updateOrderStatusGuarded(orderId, 'pickup_scheduled', 'picked_up');
   if (!updated) {
     return { success: false, error: 'Ordren venter ikke på henting — last siden på nytt' };
   }
@@ -272,6 +265,49 @@ export async function adminMarkPickedUpAction(orderId: string): Promise<AdminLog
   // time: this fallback runs because the cleaner forgot to tap, so "now" is
   // not when the bags were collected. Never throws.
   await sendOrderPickedUpEmail(orderId, { showPickupTime: false });
+
+  revalidatePath('/admin/orders');
+  revalidatePath(`/admin/orders/${orderId}`);
+  return { success: true };
+}
+
+/**
+ * Admin fallback for the wash count, on the cleaner's behalf: the same
+ * service as the cleaner's submitWashCountAction (validation, price, guarded
+ * picked_up → ready_to_wash, wash_counted event with actor admin, and the
+ * customer e-mail «Vasken er talt opp»).
+ */
+export async function adminSubmitWashCountAction(
+  orderId: string,
+  input: WashCountInput
+): Promise<AdminLogisticsResult> {
+  const { auth, error: authError } = await assertRole(['admin']);
+  if (authError || !auth) return { success: false, error: authError ?? 'Ikke autentisert' };
+
+  const order = await getOrderById(orderId);
+  if (!order) {
+    return { success: false, error: 'Ordren ble ikke funnet' };
+  }
+
+  const result = await submitWashCount(order, input, { role: 'admin', userId: auth.authUserId });
+  if (!result.success) {
+    return { success: false, error: result.error };
+  }
+
+  revalidatePath('/admin/orders');
+  revalidatePath(`/admin/orders/${orderId}`);
+  return { success: true };
+}
+
+/** Admin fallback when the cleaner forgot to tap «Start vask» (ready_to_wash → in_cleaning). */
+export async function adminStartWashAction(orderId: string): Promise<AdminLogisticsResult> {
+  const { error: authError } = await assertRole(['admin']);
+  if (authError) return { success: false, error: authError };
+
+  const result = await startWash(orderId);
+  if (!result.success) {
+    return { success: false, error: result.error };
+  }
 
   revalidatePath('/admin/orders');
   revalidatePath(`/admin/orders/${orderId}`);
@@ -302,12 +338,6 @@ export interface RetryChargeResult {
 }
 
 /**
- * Statuses from which the customer has been — or should have been — charged:
- * the charge fires when the cleaner marks the order ready.
- */
-const CHARGED_STATUSES = ['ready_for_delivery', 'out_for_delivery', 'completed'] as const;
-
-/**
  * «Belast på nytt»: create a fresh Vipps charge for an order whose charge
  * failed (at creation, or later at Vipps) and was never replaced.
  *
@@ -317,7 +347,7 @@ const CHARGED_STATUSES = ['ready_for_delivery', 'out_for_delivery', 'completed']
  * agreement that is still active in our DB. createChargeForCompletedOrder
  * inserts the payment row and, on a Vipps error, marks it failed before
  * rethrowing, so a failed retry is visible on the page as one more row.
- * Sends the customer the "price is set" e-mail again for the new charge (sendPriceReceiptEmail).
+ * Sends the customer the "payment sent to Vipps" e-mail for the new charge (sendPriceReceiptEmail).
  */
 export async function retryChargeAction(orderId: string): Promise<RetryChargeResult> {
   const { error: authError } = await assertRole(['admin']);
@@ -328,7 +358,7 @@ export async function retryChargeAction(orderId: string): Promise<RetryChargeRes
     return { success: false, error: 'Ordren ble ikke funnet' };
   }
 
-  if (!(CHARGED_STATUSES as readonly string[]).includes(order.status)) {
+  if (!CHARGED_STATUSES.includes(order.status)) {
     return { success: false, error: 'Ordren kan bare belastes etter at den er gjort klar for levering' };
   }
   if (order.total_cost_ore === null || order.total_cost_ore <= 0) {
@@ -369,7 +399,7 @@ export async function retryChargeAction(orderId: string): Promise<RetryChargeRes
     return { success: false, error: `Belastningen feilet: ${reason}` };
   }
 
-  // Same "price is set" e-mail the cleaner's mark-ready sends, for the new
+  // Same e-mail the cleaner's mark-ready sends (sendPriceReceiptEmail), for the new
   // charge (new payment id → new idempotency key). Never throws.
   await sendPriceReceiptEmail(orderId, paymentId);
 
@@ -386,9 +416,6 @@ export interface CancelOrderAdminResult {
   success: boolean;
   error?: string;
 }
-
-/** Statuses an admin may cancel — the same pre-pickup split as customer cancellation. */
-const CANCELLABLE_STATUSES = ['pending_assignment', 'pickup_scheduled'] as const;
 
 /** Mirrors the orders_cancellation_reason_length CHECK constraint. */
 const CANCELLATION_REASON_MAX = 500;
@@ -422,7 +449,7 @@ export async function cancelOrderAdminAction(
     return { success: false, error: 'Ordren ble ikke funnet' };
   }
 
-  if (!(CANCELLABLE_STATUSES as readonly string[]).includes(order.status)) {
+  if (!PRE_PICKUP_STATUSES.includes(order.status)) {
     return { success: false, error: 'Ordren kan ikke kanselleres etter at den er hentet' };
   }
 
@@ -482,32 +509,26 @@ export interface OverridePriceResult {
 }
 
 /**
- * Statuses where the price may still be set or corrected: in_cleaning (the
- * cleaner's own pricing window) and ready_for_delivery (locked for the
- * cleaner, but an admin may fix it as long as the customer was not charged —
- * checked against the payment rows below).
- */
-const PRICEABLE_STATUSES = ['in_cleaning', 'ready_for_delivery'] as const;
-
-/**
- * Admin price override: the same formula as the cleaner's saveLaundryDetails
- * (calculateOrderPrice on the wash count, promo discount from the order's
- * locked snapshot, cleaner_payout_ore from the FULL price). Refused once the
- * order has a live payment — the charged amount and the price must never
- * diverge. In ready_for_delivery the admin re-charges with «Belast på nytt».
+ * Admin price override: the same formula as the wash count (submitWashCount
+ * in lib/services/wash-flow.ts) — calculateOrderPrice on the wash count,
+ * promo discount from the order's locked snapshot, cleaner_payout_ore from
+ * the FULL price. Allowed in ADMIN_PRICEABLE_STATUSES (counted, not
+ * delivered) and refused once the order has a live payment — the charged
+ * amount and the price must never diverge. Before the count (picked_up) the
+ * admin uses adminSubmitWashCountAction instead.
  *
  * A `completed` order is also priceable while it has a price above 0 and no
- * live payment: a charge held by the price guard (lib/services/ready-order.ts)
- * or a failed charge can outlive the delivery, and the admin must still be
- * able to correct the price before pressing «Belast på nytt». Saving a price
- * never charges anyone.
+ * live payment: a failed charge can outlive the delivery, and the admin must
+ * still be able to correct the price before pressing «Belast på nytt».
+ * Saving a price never charges anyone and never changes the status. Every
+ * override is stored as a price_overridden event.
  */
 export async function overrideOrderPriceAction(
   orderId: string,
   input: OverridePriceInput
 ): Promise<OverridePriceResult> {
-  const { error: authError } = await assertRole(['admin']);
-  if (authError) return { success: false, error: authError };
+  const { auth, error: authError } = await assertRole(['admin']);
+  if (authError || !auth) return { success: false, error: authError ?? 'Ikke autentisert' };
 
   if (!Number.isInteger(input.wash_loads) || input.wash_loads < 1) {
     return { success: false, error: 'Antall vask må være et helt tall på minst 1' };
@@ -520,11 +541,11 @@ export async function overrideOrderPriceAction(
 
   const deliveredButUnpaid =
     order.status === 'completed' && order.total_cost_ore !== null && order.total_cost_ore > 0;
-  if (!(PRICEABLE_STATUSES as readonly string[]).includes(order.status) && !deliveredButUnpaid) {
+  if (!ADMIN_PRICEABLE_STATUSES.includes(order.status) && !deliveredButUnpaid) {
     return {
       success: false,
       error:
-        'Prisen kan bare overstyres mens ordren vaskes eller er klar for levering, eller når en levert ordre ikke er belastet',
+        'Prisen kan bare overstyres etter at vasken er talt opp og før tøyet er levert, eller når en levert ordre ikke er belastet',
     };
   }
 
@@ -537,7 +558,7 @@ export async function overrideOrderPriceAction(
   }
 
   // Ironing is priced only when the customer ordered it and only for the
-  // groups on offer (same rule as saveLaundryDetails). The admin can correct
+  // groups on offer (same rule as submitWashCount). The admin can correct
   // the number of ironed bedding sets; left out, the stored count is kept.
   let ironingDetails = order.needs_ironing ? offeredIroningDetails(order.ironing_details) : null;
   if (order.needs_ironing && input.ironed_bedding_sets !== undefined) {
@@ -568,6 +589,20 @@ export async function overrideOrderPriceAction(
     return { success: false, error: 'Kunne ikke lagre prisen' };
   }
 
+  // Never throws; a lost event does not undo the saved price.
+  await addOrderEvent({
+    order_id: orderId,
+    type: 'price_overridden',
+    actor_role: 'admin',
+    actor_user_id: auth.authUserId,
+    data: {
+      wash_loads: input.wash_loads,
+      ironed_bedding_sets: ironingDetails?.bedding ?? 0,
+      total_cost_ore,
+      note: notes || null,
+    },
+  });
+
   revalidatePath('/admin/orders');
   revalidatePath(`/admin/orders/${orderId}`);
   return { success: true };
@@ -581,19 +616,14 @@ export interface AdminMarkReadyResult {
   success: boolean;
   error?: string;
   chargeFailed?: boolean;
-  /** Price guard: the price is far above the customer's estimate, so no charge was created. */
-  chargeHeld?: boolean;
 }
 
 /**
  * Admin fallback when the cleaner never marks the order ready: same guarded
  * transition and Vipps charge as the cleaner's «Tøyet er klart til levering»
- * (lib/services/ready-order.ts). Requires wash_loads > 0 and a price — set
- * them with the price override first if the cleaner never priced the order.
- * A failed charge still succeeds (the order is ready); the page then shows
- * «Belast på nytt». The price guard applies here too: a price far above the
- * customer's estimate is not charged (`chargeHeld`) until the admin presses
- * «Belast på nytt».
+ * (lib/services/ready-order.ts). Requires a count and a price — an order that
+ * reached in_cleaning has both. A failed charge still succeeds (the order is
+ * ready); the page then shows «Belast på nytt».
  */
 export async function adminMarkReadyAction(orderId: string): Promise<AdminMarkReadyResult> {
   const { error: authError } = await assertRole(['admin']);
@@ -611,7 +641,6 @@ export async function adminMarkReadyAction(orderId: string): Promise<AdminMarkRe
 
   revalidatePath('/admin/orders');
   revalidatePath(`/admin/orders/${orderId}`);
-  if (result.chargeHeld) return { success: true, chargeHeld: true };
   return result.chargeFailed ? { success: true, chargeFailed: true } : { success: true };
 }
 

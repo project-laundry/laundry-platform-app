@@ -9,14 +9,21 @@
 
 import { createAdminClient } from '@/lib/supabase/admin';
 import { todayInOslo } from '@/lib/utils/date';
-import { PRICE_REVIEW_ESTIMATE_FACTOR, isChargeHeldForPriceReview } from '@/lib/config/pricing';
+import {
+  ACTIVE_STATUSES,
+  AT_CLEANER_STATUSES,
+  CHARGED_STATUSES,
+  DELIVERY_STATUSES,
+  PRE_PICKUP_STATUSES,
+  PRE_WASH_STATUSES,
+} from '@/lib/utils/order-status';
 import {
   STALE_PENDING_DAYS,
   hasLivePayment,
   orphanPendingCutoffIso,
   stalePendingCutoffIso,
 } from '@/lib/utils/payment-status';
-import type { Order, OrderStatus, Payment, PaymentStatus, SubscriptionFrequency } from '@/types/database';
+import type { OrderStatus, Payment, PaymentStatus, SubscriptionFrequency } from '@/types/database';
 
 /** A `ready_for_delivery` order older than this is flagged as sitting too long. */
 export const READY_TOO_LONG_DAYS = 2;
@@ -28,24 +35,23 @@ export const READY_TOO_LONG_DAYS = 2;
  */
 export const ACTIVATION_GRACE_MINUTES = 15;
 
+/**
+ * An order that was picked up this long ago and is still not being washed
+ * (not counted, waiting for the customer, declined, or counted but not
+ * started) is listed under «Hentet, ikke startet vask».
+ */
+export const PRE_WASH_STUCK_HOURS = 24;
+
 /** Cap per list. The overview is a work queue, not a report. */
 const LIST_LIMIT = 100;
 
-const NOT_PICKED_UP: OrderStatus[] = ['pending_assignment', 'pickup_scheduled'];
-const PICKED_UP_NOT_DELIVERED: OrderStatus[] = [
-  'picked_up',
-  'in_cleaning',
-  'ready_for_delivery',
-  'out_for_delivery',
-];
-const ACTIVE_ORDER_STATUSES: OrderStatus[] = [...NOT_PICKED_UP, ...PICKED_UP_NOT_DELIVERED];
-/** Statuses in which the order has its price and the customer should have been charged. */
-const CHARGED_ORDER_STATUSES: OrderStatus[] = ['ready_for_delivery', 'out_for_delivery', 'completed'];
+/** Picked up and not delivered yet. */
+const PICKED_UP_NOT_DELIVERED: OrderStatus[] = [...AT_CLEANER_STATUSES, ...DELIVERY_STATUSES];
 
 const CUSTOMER_NAME_SELECT = 'customer:customers!customer_id(user:users!user_id(full_name))';
 
 const ORDER_SELECT = `
-  id, order_number, status, scheduled_date, delivery_date, city, created_at, ready_for_delivery_at,
+  id, order_number, status, scheduled_date, delivery_date, city, created_at, picked_up_at, ready_for_delivery_at,
   ${CUSTOMER_NAME_SELECT},
   cleaner:cleaners!orders_cleaner_id_fkey(id, display_name)
 `;
@@ -65,10 +71,9 @@ const CANCELLED_PAYMENT_SELECT = `
 `;
 
 // `payments(id)` is only there for the `.is('payments', null)` filter (orders
-// with no payment row at all); promo and customer_estimate feed the price-guard
-// rule (isChargeHeldForPriceReview).
+// with no payment row at all).
 const UNCHARGED_ORDER_SELECT = `
-  id, order_number, status, total_cost_ore, promo, customer_estimate, ready_for_delivery_at, created_at,
+  id, order_number, status, total_cost_ore, ready_for_delivery_at, created_at,
   ${CUSTOMER_NAME_SELECT},
   payments(id)
 `;
@@ -81,6 +86,7 @@ export interface AttentionOrder {
   delivery_date: string;
   city: string;
   created_at: string;
+  picked_up_at: string | null;
   ready_for_delivery_at: string | null;
   customer: { user: { full_name: string } };
   cleaner: { id: string; display_name: string } | null;
@@ -107,7 +113,10 @@ interface CancelledPaymentRow extends Omit<AttentionPayment, 'order'> {
   } | null;
 }
 
-/** A priced order (ready for delivery or later) that has no payment row at all. */
+/**
+ * A priced order (ready for delivery or later) that has no payment row at
+ * all: the charge could not be started.
+ */
 export interface AttentionUnchargedOrder {
   id: string;
   order_number: string;
@@ -116,18 +125,10 @@ export interface AttentionUnchargedOrder {
   ready_for_delivery_at: string | null;
   created_at: string;
   customer: { user: { full_name: string } };
-  /**
-   * True when the charge is held for price review (isChargeHeldForPriceReview
-   * in lib/config/pricing.ts). False = no payment row for another reason: the
-   * charge could not be started.
-   */
-  charge_held: boolean;
 }
 
 /** What the uncharged-orders query returns; reduced to AttentionUnchargedOrder before it leaves this file. */
-interface UnchargedOrderRow extends Omit<AttentionUnchargedOrder, 'charge_held'> {
-  promo: Order['promo'];
-  customer_estimate: Order['customer_estimate'];
+interface UnchargedOrderRow extends AttentionUnchargedOrder {
   /** Payment rows of the order (filtered to "none" in the query). */
   payments: { id: string }[];
 }
@@ -160,6 +161,8 @@ export interface AdminAttention {
   deliveriesToday: AttentionOrder[] | null;
   overduePickups: AttentionOrder[] | null;
   readyTooLong: AttentionOrder[] | null;
+  /** Picked up more than PRE_WASH_STUCK_HOURS ago and the wash is not started. */
+  preWashStuck: AttentionOrder[] | null;
   pendingAssignment: AttentionOrder[] | null;
   /** Failed, orphan pending and stale pending rows, plus cancelled charges that left their order unpaid. */
   paymentsToFollowUp: AttentionPayment[] | null;
@@ -200,11 +203,7 @@ export function paymentIssueLabel(
  * Why an order is in the "not charged" list, in Norwegian. Shared by the
  * overview row and the digest line.
  */
-export function unchargedOrderLabel(order: Pick<AttentionUnchargedOrder, 'charge_held'>): string {
-  return order.charge_held
-    ? `Holdt tilbake: pris over ${PRICE_REVIEW_ESTIMATE_FACTOR} ganger estimatet – godkjenn med «Belast på nytt»`
-    : 'Ikke belastet – trykk «Belast på nytt»';
-}
+export const UNCHARGED_ORDER_LABEL = 'Ikke belastet – trykk «Belast på nytt»';
 
 /**
  * Cancelled charges that left their order unpaid: the order has a price above
@@ -235,7 +234,7 @@ function unpaidAfterCancelledCharge(cancelled: CancelledPaymentRow[], now: Date)
 }
 
 /**
- * Runs the ten queries in parallel. The order of the array below is fixed
+ * Runs the eleven queries in parallel. The order of the array below is fixed
  * and the unit test depends on it (it feeds results back in this order).
  */
 export async function getAdminAttention(now: Date = new Date()): Promise<AdminAttention> {
@@ -245,6 +244,7 @@ export async function getAdminAttention(now: Date = new Date()): Promise<AdminAt
   const activationCutoff = new Date(
     now.getTime() - ACTIVATION_GRACE_MINUTES * 60_000
   ).toISOString();
+  const preWashCutoff = new Date(now.getTime() - PRE_WASH_STUCK_HOURS * 3_600_000).toISOString();
 
   const [
     pickupsToday,
@@ -257,12 +257,13 @@ export async function getAdminAttention(now: Date = new Date()): Promise<AdminAt
     agreements,
     cancelledPayments,
     unchargedOrders,
+    preWashStuck,
   ] = await Promise.all([
     // 1. Pickups due today, not yet picked up.
     supabase
       .from('orders')
       .select(ORDER_SELECT)
-      .in('status', NOT_PICKED_UP)
+      .in('status', PRE_PICKUP_STATUSES)
       .eq('scheduled_date', today)
       .order('order_number', { ascending: true })
       .limit(LIST_LIMIT),
@@ -278,7 +279,7 @@ export async function getAdminAttention(now: Date = new Date()): Promise<AdminAt
     supabase
       .from('orders')
       .select(ORDER_SELECT)
-      .in('status', NOT_PICKED_UP)
+      .in('status', PRE_PICKUP_STATUSES)
       .lt('scheduled_date', today)
       .order('scheduled_date', { ascending: true })
       .limit(LIST_LIMIT),
@@ -318,7 +319,7 @@ export async function getAdminAttention(now: Date = new Date()): Promise<AdminAt
       .eq('status', 'active')
       .neq('frequency', 'on_demand')
       .lt('started_at', activationCutoff)
-      .in('orders.status', ACTIVE_ORDER_STATUSES)
+      .in('orders.status', ACTIVE_STATUSES)
       .limit(LIST_LIMIT),
     // 8. Active agreements whose first order was never created.
     supabase
@@ -340,10 +341,18 @@ export async function getAdminAttention(now: Date = new Date()): Promise<AdminAt
     supabase
       .from('orders')
       .select(UNCHARGED_ORDER_SELECT)
-      .in('status', CHARGED_ORDER_STATUSES)
+      .in('status', CHARGED_STATUSES)
       .gt('total_cost_ore', 0)
       .is('payments', null)
       .order('ready_for_delivery_at', { ascending: true, nullsFirst: true })
+      .limit(LIST_LIMIT),
+    // 11. Picked up more than PRE_WASH_STUCK_HOURS ago, wash not started.
+    supabase
+      .from('orders')
+      .select(ORDER_SELECT)
+      .in('status', PRE_WASH_STATUSES)
+      .lt('picked_up_at', preWashCutoff)
+      .order('picked_up_at', { ascending: true })
       .limit(LIST_LIMIT),
   ]);
 
@@ -359,6 +368,7 @@ export async function getAdminAttention(now: Date = new Date()): Promise<AdminAt
     deliveriesToday: rows<AttentionOrder>(deliveriesToday, 'deliveries today'),
     overduePickups: rows<AttentionOrder>(overduePickups, 'overdue pickups'),
     readyTooLong: rows<AttentionOrder>(readyTooLong, 'ready too long'),
+    preWashStuck: rows<AttentionOrder>(preWashStuck, 'pre-wash stuck'),
     pendingAssignment: rows<AttentionOrder>(pendingAssignment, 'pending assignment'),
     paymentsToFollowUp:
       paymentRows === null || cancelledRows === null
@@ -381,7 +391,6 @@ export async function getAdminAttention(now: Date = new Date()): Promise<AdminAt
               ready_for_delivery_at: order.ready_for_delivery_at,
               created_at: order.created_at,
               customer: order.customer,
-              charge_held: isChargeHeldForPriceReview(order, order.payments.length),
             })),
     subscriptionsWithoutOrder:
       subscriptionRows === null ? null : subscriptionRows.filter((s) => s.orders.length === 0),

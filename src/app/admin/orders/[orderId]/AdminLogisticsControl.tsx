@@ -2,23 +2,28 @@
 
 import { useState, useTransition } from 'react';
 import { AlertCircle } from 'lucide-react';
-import { adminMarkPickedUpAction, adminMarkReadyAction, adminMarkDeliveredAction } from '../actions';
-import { PRICE_REVIEW_ESTIMATE_FACTOR, formatKr } from '@/lib/config/pricing';
+import {
+  adminMarkPickedUpAction,
+  adminStartWashAction,
+  adminMarkReadyAction,
+  adminMarkDeliveredAction,
+} from '../actions';
+import { formatKr } from '@/lib/config/pricing';
 
-type LogisticsStatus = 'pickup_scheduled' | 'in_cleaning' | 'ready_for_delivery';
+type LogisticsStatus = 'pickup_scheduled' | 'ready_to_wash' | 'in_cleaning' | 'ready_for_delivery';
 
 const LABELS: Record<LogisticsStatus, string> = {
   pickup_scheduled: 'Marker som hentet',
+  ready_to_wash: 'Start vask',
   in_cleaning: 'Marker som klar',
   ready_for_delivery: 'Marker som levert',
 };
 
 /**
- * Fallback for a cleaner who forgot to register pickup, ready or delivery.
- * «Marker som klar» is also the exit for an order stuck in in_cleaning: it
- * CHARGES the customer (same service as the cleaner's button), so it is
- * disabled until the order has wash details and a price — the admin sets
- * those with the price override in the Pris card first. The server action
+ * Fallback for a cleaner who forgot to register pickup, wash start, ready or
+ * delivery. (The wash count has its own form in the Pris card.) «Marker som
+ * klar» CHARGES the customer (same service as the cleaner's button), so it is
+ * disabled until the order has a count and a price. The server action
  * revalidates this page, so it re-renders on success.
  */
 export function AdminLogisticsControl({
@@ -26,7 +31,6 @@ export function AdminLogisticsControl({
   status,
   priced,
   amountOre,
-  holdsCharge,
 }: {
   orderId: string;
   status: LogisticsStatus;
@@ -34,8 +38,6 @@ export function AdminLogisticsControl({
   priced: boolean;
   /** total_cost_ore — shown in the confirm label for in_cleaning. */
   amountOre: number | null;
-  /** Price guard: «Marker som klar» will NOT charge, because the price is far above the customer's estimate. Only consulted for in_cleaning. */
-  holdsCharge: boolean;
 }) {
   const [confirming, setConfirming] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -46,7 +48,7 @@ export function AdminLogisticsControl({
   const isReadyStep = status === 'in_cleaning';
   const blocked = isReadyStep && !priced;
   const confirmLabel =
-    isReadyStep && !holdsCharge && amountOre !== null && amountOre > 0
+    isReadyStep && amountOre !== null && amountOre > 0
       ? `Bekreft: marker som klar og belast ${formatKr(amountOre)}`
       : `Bekreft: ${label.toLowerCase()}`;
 
@@ -57,15 +59,13 @@ export function AdminLogisticsControl({
       const result =
         status === 'pickup_scheduled'
           ? await adminMarkPickedUpAction(orderId)
-          : status === 'in_cleaning'
-            ? await adminMarkReadyAction(orderId)
-            : await adminMarkDeliveredAction(orderId);
+          : status === 'ready_to_wash'
+            ? await adminStartWashAction(orderId)
+            : status === 'in_cleaning'
+              ? await adminMarkReadyAction(orderId)
+              : await adminMarkDeliveredAction(orderId);
       if (!result.success) {
         setError(result.error || 'Kunne ikke oppdatere status');
-      } else if ('chargeHeld' in result && result.chargeHeld) {
-        setNotice(
-          'Ordren er klar, men belastningen er holdt tilbake fordi prisen er mye høyere enn kundens estimat — godkjenn den med «Belast på nytt» under Betalinger, eller endre prisen i Pris-kortet først.'
-        );
       } else if ('chargeFailed' in result && result.chargeFailed) {
         setNotice('Ordren er klar, men belastningen feilet — bruk «Belast på nytt» under Betalinger.');
       }
@@ -76,15 +76,13 @@ export function AdminLogisticsControl({
   return (
     <div>
       <p className="text-sm text-medium-gray">
-        {isReadyStep && holdsCharge
-          ? `Gjør ordren klar for levering. Prisen er mer enn ${PRICE_REVIEW_ESTIMATE_FACTOR} ganger kundens estimat, så den sendes ikke til kunden og belastes ikke før du godkjenner den med «Belast på nytt» under Betalinger. Bruk bare hvis renseren har glemt det.`
-          : isReadyStep
-            ? 'Gjør ordren klar for levering og sender prisen til kunden. Det kunden skal betale, trekkes via Vipps i løpet av et par dager. Bruk bare hvis renseren har glemt det.'
-            : 'Bruk bare hvis renseren har glemt å registrere det i appen.'}
+        {isReadyStep
+          ? 'Gjør ordren klar for levering og gir kunden beskjed. Det kunden skal betale, trekkes via Vipps i løpet av et par dager. Bruk bare hvis renseren har glemt det.'
+          : 'Bruk bare hvis renseren har glemt å registrere det i appen.'}
       </p>
       {blocked && (
         <p className="mt-1.5 text-sm text-amber-800">
-          Sett antall vask og pris i Pris-kortet først.
+          Ordren mangler antall vask og pris. Sett dem i Pris-kortet først.
         </p>
       )}
       <div className="mt-3 flex gap-2">

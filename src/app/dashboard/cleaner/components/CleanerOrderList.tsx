@@ -5,6 +5,8 @@ import { daysBetweenISODates } from '@/lib/utils/date';
 import { getPickupTimeRangeLabel } from '@/lib/config/pickup-times';
 import { MAX_ROUTE_STOPS, buildRoundTripUrl, optimizeRoundTrip } from '@/lib/utils/route';
 import type { OrderWithCustomer } from '../actions';
+import { AT_CLEANER_STATUSES } from '@/lib/utils/order-status';
+import type { OrderStatus } from '@/types/database';
 
 interface CleanerOrderListProps {
   orders: OrderWithCustomer[];
@@ -14,7 +16,17 @@ interface CleanerOrderListProps {
   home: { latitude: number | null; longitude: number | null; address: string };
 }
 
-type Stage = 'pickup' | 'wash' | 'deliver';
+type Stage = 'pickup' | 'at_cleaner' | 'deliver';
+
+/** What the cleaner does next with an order that is at their place. */
+const AT_CLEANER_NEXT: Partial<Record<OrderStatus, string>> = {
+  picked_up: 'Tell opp vasken',
+  awaiting_price_approval: 'Venter på svar fra kunden',
+  price_declined: 'Kunden avslo prisen',
+  ready_to_wash: 'Klar til vask',
+  in_cleaning: 'Vaskes',
+  in_ironing: 'Strykes',
+};
 
 /** "lat,lng" when geocoded, else the street address — Google Maps takes both. */
 function mapsPlace(place: { latitude: number | null; longitude: number | null }, address: string) {
@@ -63,8 +75,8 @@ function OrderRow({
   const detail =
     stage === 'pickup'
       ? `${address} · kl. ${getPickupTimeRangeLabel()}`
-      : stage === 'wash'
-        ? `Levering ca. ${shortDate(order.delivery_date)}`
+      : stage === 'at_cleaner'
+        ? `${AT_CLEANER_NEXT[order.status] ?? ''} · levering ca. ${shortDate(order.delivery_date)}`
         : `${address} · kl. ${getPickupTimeRangeLabel()}`;
 
   return (
@@ -123,10 +135,10 @@ function roundStage(order: OrderWithCustomer): Stage {
  * Active orders grouped by what the cleaner does next. «Dagens runde» is one
  * trip: the pickups due today (or overdue) and every order that is clean and
  * ready to hand back — a ready order can be delivered any day, so it rides
- * along with the pickups instead of needing a trip of its own. Later pickups
- * and orders still being washed are listed below. picked_up and
- * out_for_delivery belong to the (dormant) driver flow; an old order in one of
- * them is listed with the stage it sits next to.
+ * along with the pickups instead of needing a trip of its own.
+ * Later pickups are listed below, then «Hos deg»: every order between pickup
+ * and "ready", each with what to do next. out_for_delivery belongs to the
+ * (dormant) driver flow; an old order in it is listed with the deliveries.
  */
 export function CleanerOrderList({ orders, today, home }: CleanerOrderListProps) {
   if (orders.length === 0) {
@@ -142,7 +154,7 @@ export function CleanerOrderList({ orders, today, home }: CleanerOrderListProps)
   const upcoming = orders.filter(
     (order) => order.status === 'pickup_scheduled' && order.scheduled_date > today
   );
-  const washing = orders.filter((o) => o.status === 'picked_up' || o.status === 'in_cleaning');
+  const atCleaner = orders.filter((order) => AT_CLEANER_STATUSES.includes(order.status));
   const stops = orders.filter(
     (order) =>
       (order.status === 'pickup_scheduled' && order.scheduled_date <= today) ||
@@ -167,7 +179,7 @@ export function CleanerOrderList({ orders, today, home }: CleanerOrderListProps)
 
   const groups: { stage: Stage; title: string; orders: OrderWithCustomer[] }[] = [
     { stage: 'pickup', title: 'Kommende hentinger', orders: upcoming },
-    { stage: 'wash', title: 'Vaskes', orders: washing },
+    { stage: 'at_cleaner', title: 'Hos deg', orders: atCleaner },
   ];
 
   return (

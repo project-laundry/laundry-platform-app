@@ -28,6 +28,7 @@ import {
   buildPickupReminderEmail,
   buildPickupRescheduledEmail,
   buildPriceReceiptEmail,
+  buildWashCountedEmail,
   type CustomerEmail,
 } from '@/lib/email/customer-emails';
 import { needsFullEvaluation } from '@/lib/database/evaluations';
@@ -100,11 +101,11 @@ export async function sendOrderConfirmationEmail(orderId: string): Promise<void>
 }
 
 /**
- * #26 — price set + receipt. Called by markOrderReadyAndCharge right after
- * the Vipps charge is created (`paymentId` = the new payments row) and by
- * retryChargeAction for a re-charge. `paymentId` is null for a 0-total order
- * that is never charged. One e-mail per created charge: the idempotency key
- * is the payment id (or the order id when nothing is charged).
+ * #26 — laundry done, payment sent to Vipps. Called by markOrderReadyAndCharge
+ * right after the Vipps charge is created (`paymentId` = the new payments row)
+ * and by retryChargeAction for a re-charge. `paymentId` is null for a 0-total
+ * order that is never charged. One e-mail per created charge: the idempotency
+ * key is the payment id (or the order id when nothing is charged).
  */
 export async function sendPriceReceiptEmail(
   orderId: string,
@@ -206,7 +207,7 @@ export async function sendOrderDeliveredEmail(orderId: string): Promise<void> {
  * (`showPickupTime: true` — tapped at the customer's door) and by the admin
  * fallback adminMarkPickedUpAction (`showPickupTime: false` — the admin's
  * click is not the pickup time), in both cases only after the guarded
- * pickup_scheduled → in_cleaning write succeeded. One e-mail per order.
+ * pickup_scheduled → picked_up write succeeded. One e-mail per order.
  */
 export async function sendOrderPickedUpEmail(
   orderId: string,
@@ -230,6 +231,35 @@ export async function sendOrderPickedUpEmail(
     );
   } catch (error) {
     console.error(`[Customer e-mail] Picked-up e-mail for ${orderId} failed:`, error);
+  }
+}
+
+/**
+ * «Vasken er talt opp» — count, price and discount. Called by submitWashCount
+ * (lib/services/wash-flow.ts) after the guarded write to ready_to_wash, for
+ * the cleaner's count and the admin's count alike. Always sent (not a kind
+ * the customer can turn off). One e-mail per count: the key is the id of the
+ * wash_counted event; when that event could not be stored the order id is
+ * used instead, so the e-mail still goes out.
+ */
+export async function sendWashCountedEmail(orderId: string, eventId: string | null): Promise<void> {
+  try {
+    const url = appUrl();
+    if (!url) return;
+
+    const order = await getOrderForCustomerEmail(orderId);
+    if (!order) {
+      console.error(`[Customer e-mail] Order ${orderId} not found — wash-counted e-mail skipped`);
+      return;
+    }
+
+    await deliver(
+      order,
+      buildWashCountedEmail(order, { appUrl: url }),
+      `wash-counted/${eventId ?? `order-${order.id}`}`
+    );
+  } catch (error) {
+    console.error(`[Customer e-mail] Wash-counted e-mail for ${orderId} failed:`, error);
   }
 }
 

@@ -12,6 +12,10 @@ export const BEDDING_WASH_TEMPERATURE = 60;
 
 export const WASH_INSTRUCTIONS_MAX_LENGTH = 500;
 
+/** Max length of the cleaner's note to the customer on the wash count. The
+ *  note is stored in orders.pricing_notes and goes to the customer unreviewed. */
+export const WASH_NOTE_MAX_LENGTH = 500;
+
 /** Customer: the packing box on order step 1 — kept short for phones. The
  *  headline rule is the box's subtitle, the field label carries "unless you
  *  ask for something else". */

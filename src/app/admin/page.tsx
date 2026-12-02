@@ -9,12 +9,13 @@ import {
   Shirt,
   TriangleAlert,
   Users,
+  WashingMachine,
 } from 'lucide-react';
 import { getAdminOverviewCounts } from '@/lib/database/admin-stats';
 import {
   getAdminAttention,
   paymentIssueLabel,
-  unchargedOrderLabel,
+  UNCHARGED_ORDER_LABEL,
   READY_TOO_LONG_DAYS,
   type AttentionOrder,
 } from '@/lib/database/admin-attention';
@@ -111,6 +112,12 @@ export default async function AdminOverviewPage() {
   ];
   const overdueFailed = attention.overduePickups === null || attention.readyTooLong === null;
 
+  // orderRow's subtitle already carries the status label (Hentet, Venter på
+  // prisgodkjenning, Pris avslått, Klar til vask).
+  const preWashRows = mapRows(attention.preWashStuck, (o) =>
+    orderRow(o, `Hentet for ${formatAgeLabel(o.picked_up_at ?? o.created_at, now)} siden`, 'warning')
+  );
+
   const pendingRows = mapRows(attention.pendingAssignment, (o) =>
     orderRow(o, `${formatDate(o.scheduled_date)} · ventet ${formatAgeLabel(o.created_at, now)}`, 'warning')
   );
@@ -122,7 +129,7 @@ export default async function AdminOverviewPage() {
       key: `uncharged-${order.id}`,
       href: `/admin/orders/${order.id}`,
       title: `${formatKr(order.total_cost_ore)} · ${order.customer.user.full_name}`,
-      subtitle: `#${order.order_number} · ${unchargedOrderLabel(order)}`,
+      subtitle: `#${order.order_number} · ${UNCHARGED_ORDER_LABEL}`,
       meta: formatDate(order.ready_for_delivery_at ?? order.created_at),
       metaTone: 'warning',
     })
@@ -223,6 +230,13 @@ export default async function AdminOverviewPage() {
           tone="destructive"
           rows={overdueFailed ? null : overdueRows}
           emptyText={`Ingen forsinkede hentinger, ingen ordre klar for levering i over ${READY_TOO_LONG_DAYS} dager.`}
+        />
+        <AttentionSection
+          title="Hentet, ikke startet vask"
+          icon={WashingMachine}
+          tone="warning"
+          rows={preWashRows}
+          emptyText="Ingen hentede ordre venter på vask."
         />
         <AttentionSection
           title="Venter på tildeling"
