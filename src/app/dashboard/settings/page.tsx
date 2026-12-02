@@ -7,6 +7,7 @@ import { getViewerCustomer, requireViewer } from '@/lib/auth/view-as';
 import { getActiveSubscriptionByCustomerId } from '@/lib/database/subscriptions';
 import { getActiveOrdersBySubscriptionId } from '@/lib/database/orders';
 import { SUBSCRIPTIONS_OFFERED } from '@/lib/config/subscriptions';
+import { PRE_PICKUP_STATUSES } from '@/lib/utils/order-status';
 import { SettingsSection } from './SettingsSection';
 import { ContactForm } from './ContactForm';
 import { PasswordForm } from './PasswordForm';
@@ -33,7 +34,7 @@ export default async function CustomerSettingsPage() {
   if (subscription && address) {
     const activeOrders = await getActiveOrdersBySubscriptionId(subscription.id);
     hasUpcomingOrder = activeOrders.some(
-      (order) => order.status === 'pending_assignment' || order.status === 'pickup_scheduled'
+      (order) => PRE_PICKUP_STATUSES.includes(order.status)
     );
   }
 

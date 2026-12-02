@@ -2,41 +2,36 @@ import { notFound } from 'next/navigation';
 import { BackLink } from '@/components/layout/AppHeader';
 import { getAdminOrderById } from '@/lib/database/orders';
 import { getPaymentsByOrderId } from '@/lib/database/payments';
+import { getOrderEvents } from '@/lib/database/order-events';
+import { OrderTimeline } from '@/components/orders/OrderTimeline';
 import { getAvailableCleanersForCity } from '@/lib/database/cleaners';
 import { StatusBadge } from '@/components/dashboard/StatusBadge';
-import { getOrderStatusLabel, getOrderStatusVariant } from '@/lib/utils/order-status';
+import {
+  ADMIN_COUNT_STATUSES,
+  ADMIN_PRICEABLE_STATUSES,
+  CHARGED_STATUSES,
+  PRE_PICKUP_STATUSES,
+  TERMINAL_STATUSES,
+  getOrderStatusLabel,
+  getOrderStatusVariant,
+} from '@/lib/utils/order-status';
 import {
   PAYMENT_STATUS_LABELS,
   PAYMENT_STATUS_VARIANT,
   hasLivePayment,
 } from '@/lib/utils/payment-status';
-import {
-  IRONING_OFFERED,
-  formatKr,
-  isChargeHeldForPriceReview,
-  isIroningGroupOffered,
-  orderPriceNeedsReview,
-} from '@/lib/config/pricing';
+import { IRONING_OFFERED, formatKr, isIroningGroupOffered } from '@/lib/config/pricing';
 import { AssignCleanerControl, type CleanerOption } from '../AssignCleanerControl';
 import { OrderEditForm, type OrderEditability } from './OrderEditForm';
 import { AdminLogisticsControl } from './AdminLogisticsControl';
 import { RetryChargeControl } from './RetryChargeControl';
 import { CancelOrderControl } from './CancelOrderControl';
 import { PriceOverrideForm } from './PriceOverrideForm';
+import { PriceDecisionControl } from './PriceDecisionControl';
 import { AdminNotesForm } from './AdminNotesForm';
-import type { OrderStatus } from '@/types/database';
 import { requireRole } from '@/lib/auth/require-role';
 import { deliveryIfAbsentLabel } from '@/lib/config/delivery';
-
-/** Statuses where the admin can still (re)assign the cleaner. */
-const ASSIGNABLE_STATUSES: OrderStatus[] = ['pending_assignment', 'pickup_scheduled'];
-const TERMINAL_STATUSES: OrderStatus[] = ['completed', 'cancelled'];
-/** Statuses from which the customer has been — or should have been — charged. */
-const CHARGED_STATUSES: OrderStatus[] = ['ready_for_delivery', 'out_for_delivery', 'completed'];
-/** Statuses where the admin may set or override the price (if nothing was charged). */
-const PRICEABLE_STATUSES: OrderStatus[] = ['in_cleaning', 'ready_for_delivery'];
-/** Statuses the admin may cancel — the same pre-pickup split as customer cancellation. */
-const CANCELLABLE_STATUSES: OrderStatus[] = ['pending_assignment', 'pickup_scheduled'];
+import { latestPriceDeclineMessage } from '@/lib/config/price-approval';
 
 const cardClass =
   'rounded-3xl border border-cream-dark/80 bg-warm-white/80 p-5 shadow-[var(--shadow-card)] backdrop-blur';
@@ -64,7 +59,10 @@ export default async function AdminOrderDetailPage({
     notFound();
   }
 
-  const payments = await getPaymentsByOrderId(order.id);
+  const [payments, events] = await Promise.all([
+    getPaymentsByOrderId(order.id),
+    getOrderEvents(order.id),
+  ]);
   // «Belast på nytt»: the charge failed (at creation or later at Vipps) and
   // nothing replaced it. Same rule as retryChargeAction, which re-checks it.
   const canRetryCharge =
@@ -72,10 +70,10 @@ export default async function AdminOrderDetailPage({
     order.total_cost_ore !== null &&
     order.total_cost_ore > 0 &&
     !hasLivePayment(payments);
-  // Price override: the ironed-sets field is shown only when the customer
-  // ordered bedding ironing. It starts at the stored count; on an order that
-  // is not priced yet, at what the customer ordered (a saved 0 is stored as
-  // null and must stay 0).
+  // Count and price override: the sets-to-iron field is shown only when the
+  // customer ordered bedding ironing. It starts at the stored count; on an
+  // order that is not counted yet, at what the customer ordered (a saved 0 is
+  // stored as null and must stay 0).
   const ironedBeddingSets =
     order.needs_ironing && isIroningGroupOffered('bedding')
       ? (order.ironing_details?.bedding ??
@@ -84,24 +82,28 @@ export default async function AdminOrderDetailPage({
           : 0))
       : null;
 
+  // The wash count on the cleaner's behalf (adminSubmitWashCountAction): right
+  // after pickup, and again while a price above the estimate waits for the
+  // customer or is declined.
+  const canCount = ADMIN_COUNT_STATUSES.includes(order.status);
   // Price override: same gate as overrideOrderPriceAction, which re-checks it.
   // A delivered order stays priceable while it has a price and nothing is
-  // charged (held or failed charge) — the admin corrects it, then «Belast på nytt».
+  // charged (failed charge) — the admin corrects it, then «Belast på nytt».
+  // Never for laundry that goes back unwashed: it has no price.
   const canOverridePrice =
-    (PRICEABLE_STATUSES.includes(order.status) ||
+    !order.returned_unwashed &&
+    (ADMIN_PRICEABLE_STATUSES.includes(order.status) ||
       (order.status === 'completed' &&
         order.total_cost_ore !== null &&
         order.total_cost_ore > 0)) &&
     !hasLivePayment(payments);
-  // Price guard (lib/services/ready-order.ts): the charge was never created
-  // because the price is far above the customer's estimate.
-  const chargeHeld = isChargeHeldForPriceReview(order, payments.length);
-  // «Marker som klar» would hold the charge instead of creating it.
-  const readyWillHoldCharge = order.status === 'in_cleaning' && orderPriceNeedsReview(order);
-  const cancellable = CANCELLABLE_STATUSES.includes(order.status);
+  // What the customer wrote when declining the price with «Annet».
+  const declineMessage =
+    order.status === 'price_declined' ? latestPriceDeclineMessage(events) : null;
+  const cancellable = PRE_PICKUP_STATUSES.includes(order.status);
   const priced = order.wash_loads > 0 && order.total_cost_ore !== null;
 
-  const assignable = ASSIGNABLE_STATUSES.includes(order.status);
+  const assignable = PRE_PICKUP_STATUSES.includes(order.status);
   const editability: OrderEditability = TERMINAL_STATUSES.includes(order.status)
     ? 'none'
     : assignable
@@ -116,20 +118,6 @@ export default async function AdminOrderDetailPage({
       display_name: cleaner.display_name,
     }));
   }
-
-  // Audit-trail timeline (BUSINESS_LOGIC.md → Audit Trail (MVP)): only the
-  // timestamps that have been set render. Labels mirror ORDER_STATUS_LABELS
-  // where a timestamp maps 1:1 to a status.
-  const timeline = [
-    { label: 'Opprettet', at: order.created_at },
-    { label: 'Renser tildelt', at: order.assigned_at },
-    { label: 'Hentet', at: order.picked_up_at },
-    { label: 'Vaskes', at: order.in_cleaning_at },
-    { label: 'Klar for levering', at: order.ready_for_delivery_at },
-    { label: 'Leveres', at: order.out_for_delivery_at },
-    { label: 'Fullført', at: order.completed_at },
-    { label: 'Kansellert', at: order.cancelled_at },
-  ].filter((step): step is { label: string; at: string } => step.at !== null);
 
   return (
     <div className="mx-auto max-w-2xl animate-in fade-in slide-in-from-bottom-3 duration-500">
@@ -171,6 +159,7 @@ export default async function AdminOrderDetailPage({
       </div>
 
       {(order.status === 'pickup_scheduled' ||
+        order.status === 'ready_to_wash' ||
         order.status === 'in_cleaning' ||
         order.status === 'ready_for_delivery') && (
         <div className={`mt-4 ${cardClass}`}>
@@ -183,7 +172,32 @@ export default async function AdminOrderDetailPage({
               status={order.status}
               priced={priced}
               amountOre={order.total_cost_ore}
-              holdsCharge={readyWillHoldCharge}
+            />
+          </div>
+        </div>
+      )}
+
+      {(order.status === 'awaiting_price_approval' || order.status === 'price_declined') && (
+        <div className={`mt-4 ${cardClass}`}>
+          <h2 className="text-sm font-medium uppercase tracking-[0.18em] text-sea-green">
+            Prisgodkjenning
+          </h2>
+          <p className="mt-2 text-dark-gray">
+            {order.status === 'awaiting_price_approval'
+              ? 'Prisen er høyere enn kundens estimat og venter på svar fra kunden.'
+              : 'Kunden har avslått prisen. Renseren skal telle opp på nytt eller levere tøyet tilbake uvasket.'}
+          </p>
+          {order.status === 'price_declined' && (
+            <p className="mt-1 whitespace-pre-line text-sm text-medium-gray">
+              {declineMessage
+                ? `Kunden skriver: «${declineMessage}»`
+                : 'Kundens beskjed kunne ikke hentes – se Tidslinje.'}
+            </p>
+          )}
+          <div className="mt-3">
+            <PriceDecisionControl
+              orderId={order.id}
+              canApprove={order.status === 'awaiting_price_approval'}
             />
           </div>
         </div>
@@ -192,10 +206,16 @@ export default async function AdminOrderDetailPage({
       <div className={`mt-4 ${cardClass}`}>
         <h2 className="text-sm font-medium uppercase tracking-[0.18em] text-sea-green">Pris</h2>
         <p className="mt-2 text-dark-gray">
-          {order.total_cost_ore !== null ? formatKr(order.total_cost_ore) : 'Ikke prissatt ennå'}
+          {order.total_cost_ore !== null ? formatKr(order.total_cost_ore) : 'Ikke talt opp ennå'}
         </p>
-        {order.pricing_notes && (
-          <p className="mt-0.5 text-sm text-medium-gray">{order.pricing_notes}</p>
+        {order.returned_unwashed ? (
+          <p className="mt-0.5 text-sm text-medium-gray">
+            Tøyet leveres tilbake uvasket. Kunden betaler ingenting, og renseren får ingen utbetaling.
+          </p>
+        ) : (
+          order.pricing_notes && (
+            <p className="mt-0.5 text-sm text-medium-gray">{order.pricing_notes}</p>
+          )
         )}
         <dl className="mt-3 space-y-1.5 text-sm">
           {order.customer_estimate && (
@@ -223,17 +243,36 @@ export default async function AdminOrderDetailPage({
             </div>
           )}
         </dl>
+        {canCount && (
+          <div className="mt-4 border-t border-cream-dark/60 pt-4">
+            <p className="mb-3 text-sm text-medium-gray">
+              {order.status === 'picked_up'
+                ? 'Renseren har ikke talt opp vasken. Registrer opptellingen her hvis renseren ikke får gjort det. Er prisen ikke høyere enn kundens estimat, får kunden e-posten «Vasken er talt opp» og ordren blir klar til vask. Er den høyere, må kunden godkjenne den først.'
+                : 'Registrer en ny opptelling her hvis opptellingen er feil eller kunden vil ha noe annet. Er den nye prisen ikke høyere enn kundens estimat, blir ordren klar til vask. Er den høyere, får kunden en ny e-post og må godkjenne den.'}
+            </p>
+            <PriceOverrideForm
+              key="count"
+              orderId={order.id}
+              mode="count"
+              initialWashLoads={order.wash_loads}
+              initialNotes={order.status === 'picked_up' ? null : order.pricing_notes}
+              ironedBeddingSets={ironedBeddingSets}
+              promo={order.promo}
+              estimatedTotalOre={order.customer_estimate?.estimated_total_ore ?? null}
+            />
+          </div>
+        )}
         {canOverridePrice && (
           <div className="mt-4 border-t border-cream-dark/60 pt-4">
             <p className="mb-3 text-sm text-medium-gray">
-              {order.total_cost_ore === null
-                ? 'Renseren har ikke satt pris. Sett antall vask her for å prise ordren.'
-                : order.status === 'in_cleaning'
-                  ? 'Overstyr prisen hvis renseren har priset feil. Kunden er ikke belastet ennå.'
-                  : 'Overstyr prisen hvis renseren har priset feil. Kunden er ikke belastet ennå. Å lagre en ny pris belaster ikke kunden – trykk «Belast på nytt» under Betalinger etterpå.'}
+              {CHARGED_STATUSES.includes(order.status)
+                ? 'Overstyr prisen hvis opptellingen er feil. Kunden er ikke belastet ennå. Å lagre en ny pris belaster ikke kunden – trykk «Belast på nytt» under Betalinger etterpå.'
+                : 'Overstyr prisen hvis opptellingen er feil. Kunden er ikke belastet ennå, og får ikke ny e-post om endringen.'}
             </p>
             <PriceOverrideForm
+              key="override"
               orderId={order.id}
+              mode="override"
               initialWashLoads={order.wash_loads}
               initialNotes={order.pricing_notes}
               ironedBeddingSets={ironedBeddingSets}
@@ -313,14 +352,9 @@ export default async function AdminOrderDetailPage({
         <h2 className="text-sm font-medium uppercase tracking-[0.18em] text-sea-green">
           Tidslinje
         </h2>
-        <ol className="mt-2 space-y-1.5 text-sm">
-          {timeline.map((step) => (
-            <li key={step.label} className="flex items-center justify-between gap-3">
-              <span className="text-dark-gray">{step.label}</span>
-              <span className="tabular-nums text-medium-gray">{formatDateTime(step.at)}</span>
-            </li>
-          ))}
-        </ol>
+        <div className="mt-2">
+          <OrderTimeline events={events} audience="admin" />
+        </div>
         {order.cancellation_reason && (
           <p className="mt-2 text-sm text-medium-gray">Årsak: {order.cancellation_reason}</p>
         )}
@@ -364,7 +398,6 @@ export default async function AdminOrderDetailPage({
             <RetryChargeControl
               orderId={order.id}
               amountOre={order.total_cost_ore ?? 0}
-              held={chargeHeld}
             />
           </div>
         )}

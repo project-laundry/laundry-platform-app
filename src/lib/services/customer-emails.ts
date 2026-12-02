@@ -28,6 +28,9 @@ import {
   buildPickupReminderEmail,
   buildPickupRescheduledEmail,
   buildPriceReceiptEmail,
+  buildWashCountedEmail,
+  buildPriceApprovalEmail,
+  buildReturnedUnwashedEmail,
   type CustomerEmail,
 } from '@/lib/email/customer-emails';
 import { needsFullEvaluation } from '@/lib/database/evaluations';
@@ -100,11 +103,11 @@ export async function sendOrderConfirmationEmail(orderId: string): Promise<void>
 }
 
 /**
- * #26 — price set + receipt. Called by markOrderReadyAndCharge right after
- * the Vipps charge is created (`paymentId` = the new payments row) and by
- * retryChargeAction for a re-charge. `paymentId` is null for a 0-total order
- * that is never charged. One e-mail per created charge: the idempotency key
- * is the payment id (or the order id when nothing is charged).
+ * #26 — laundry done, payment sent to Vipps. Called by markOrderReadyAndCharge
+ * right after the Vipps charge is created (`paymentId` = the new payments row)
+ * and by retryChargeAction for a re-charge. `paymentId` is null for a 0-total
+ * order that is never charged. One e-mail per created charge: the idempotency
+ * key is the payment id (or the order id when nothing is charged).
  */
 export async function sendPriceReceiptEmail(
   orderId: string,
@@ -206,7 +209,7 @@ export async function sendOrderDeliveredEmail(orderId: string): Promise<void> {
  * (`showPickupTime: true` — tapped at the customer's door) and by the admin
  * fallback adminMarkPickedUpAction (`showPickupTime: false` — the admin's
  * click is not the pickup time), in both cases only after the guarded
- * pickup_scheduled → in_cleaning write succeeded. One e-mail per order.
+ * pickup_scheduled → picked_up write succeeded. One e-mail per order.
  */
 export async function sendOrderPickedUpEmail(
   orderId: string,
@@ -230,6 +233,122 @@ export async function sendOrderPickedUpEmail(
     );
   } catch (error) {
     console.error(`[Customer e-mail] Picked-up e-mail for ${orderId} failed:`, error);
+  }
+}
+
+/**
+ * «Vasken er talt opp» — count, price and discount. Called by submitWashCount
+ * (lib/services/wash-flow.ts) after the guarded write to ready_to_wash, for
+ * the cleaner's count and the admin's count alike. Always sent (not a kind
+ * the customer can turn off). One e-mail per count: the key is the id of the
+ * wash_counted event; when that event could not be stored the order id is
+ * used instead, so the e-mail still goes out.
+ */
+export async function sendWashCountedEmail(orderId: string, eventId: string | null): Promise<void> {
+  try {
+    const url = appUrl();
+    if (!url) return;
+
+    const order = await getOrderForCustomerEmail(orderId);
+    if (!order) {
+      console.error(`[Customer e-mail] Order ${orderId} not found — wash-counted e-mail skipped`);
+      return;
+    }
+
+    await deliver(
+      order,
+      buildWashCountedEmail(order, { appUrl: url }),
+      `wash-counted/${eventId ?? `order-${order.id}`}`
+    );
+  } catch (error) {
+    console.error(`[Customer e-mail] Wash-counted e-mail for ${orderId} failed:`, error);
+  }
+}
+
+/**
+ * Price approval request — the wash count gave a price above the customer's
+ * estimate. Called by submitWashCount (lib/services/wash-flow.ts) after the
+ * guarded write to awaiting_price_approval, INSTEAD of «Vasken er talt opp».
+ * Always sent. One e-mail per count: the key is the id of the wash_counted
+ * event; when that event could not be stored the order id is used instead,
+ * so the e-mail still goes out.
+ */
+export async function sendPriceApprovalRequestEmail(
+  orderId: string,
+  eventId: string | null
+): Promise<void> {
+  try {
+    const url = appUrl();
+    if (!url) return;
+
+    const order = await getOrderForCustomerEmail(orderId);
+    if (!order) {
+      console.error(`[Customer e-mail] Order ${orderId} not found — price-approval e-mail skipped`);
+      return;
+    }
+
+    await deliver(
+      order,
+      buildPriceApprovalEmail(order, { appUrl: url }, 'request'),
+      `price-approval/${eventId ?? `order-${order.id}`}`
+    );
+  } catch (error) {
+    console.error(`[Customer e-mail] Price-approval e-mail for ${orderId} failed:`, error);
+  }
+}
+
+/**
+ * Price approval reminder — one per day while the order waits for the
+ * customer. Called by the price-approval-reminders cron with an order it has
+ * already loaded and today's date in Norway (YYYY-MM-DD). Always sent. Never
+ * throws; returns whether the e-mail was sent (the cron counts). The key
+ * holds the date, so a second call the same day sends nothing twice.
+ */
+export async function sendPriceApprovalReminderEmail(
+  order: OrderForCustomerEmail,
+  date: string
+): Promise<boolean> {
+  const idempotencyKey = `price-approval-reminder/${order.id}/${date}`;
+  try {
+    const url = appUrl();
+    if (!url) return false;
+
+    return await deliver(
+      order,
+      buildPriceApprovalEmail(order, { appUrl: url }, 'reminder'),
+      idempotencyKey
+    );
+  } catch (error) {
+    console.error(`[Customer e-mail] Price approval reminder ${idempotencyKey} failed:`, error);
+    return false;
+  }
+}
+
+/**
+ * «Tøyet leveres tilbake uvasket» — called by returnOrderUnwashed
+ * (lib/services/price-approval.ts) after the guarded write to
+ * ready_for_delivery, when the CLEANER or an ADMIN returned the laundry.
+ * Not called when the customer chose it themselves. Always sent. One e-mail
+ * per order: an order is returned once, and the key is the order id.
+ */
+export async function sendReturnedUnwashedEmail(orderId: string): Promise<void> {
+  try {
+    const url = appUrl();
+    if (!url) return;
+
+    const order = await getOrderForCustomerEmail(orderId);
+    if (!order) {
+      console.error(`[Customer e-mail] Order ${orderId} not found — returned-unwashed e-mail skipped`);
+      return;
+    }
+
+    await deliver(
+      order,
+      buildReturnedUnwashedEmail(order, { appUrl: url }),
+      `returned-unwashed/${order.id}`
+    );
+  } catch (error) {
+    console.error(`[Customer e-mail] Returned-unwashed e-mail for ${orderId} failed:`, error);
   }
 }
 

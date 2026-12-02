@@ -7,6 +7,7 @@
 // finds those on the order page behind the button.
 
 import { PICKUP_TIME_RANGE } from '@/lib/config/pickup-times';
+import { formatKrExact } from '@/lib/config/pricing';
 import type { OrderForStaffEmail } from '@/lib/database/orders';
 import type { CleanerBusinessType } from '@/types/database';
 import {
@@ -146,6 +147,102 @@ export function buildCleanerOrderMovedEmail(
   return finish(
     `Ordre #${details.orderNumber} er ikke lenger ditt oppdrag`,
     'Oppdraget er flyttet',
+    blocks,
+    options
+  );
+}
+
+/**
+ * «Prisen er godkjent» — sent to the order's cleaner when the customer (or an
+ * admin on the customer's behalf) approved a price above the estimate. The
+ * order is ready to wash.
+ */
+export function buildCleanerPriceApprovedEmail(
+  order: OrderForStaffEmail,
+  approvedBy: 'customer' | 'admin',
+  options: CustomerEmailOptions
+): CustomerEmail {
+  const firstName = order.cleaner?.user.full_name.trim().split(/\s+/)[0];
+
+  const priceRows = [{ label: 'Antall vask', value: String(order.wash_loads) }];
+  if (order.total_cost_ore !== null) {
+    priceRows.push({ label: 'Kunden betaler', value: formatKrExact(order.total_cost_ore) });
+  }
+  if (order.cleaner_payout_ore !== null) {
+    priceRows.push({ label: 'Du får', value: formatKrExact(order.cleaner_payout_ore) });
+  }
+
+  const blocks: Block[] = [
+    paragraph(firstName ? `Hei ${firstName}!` : 'Hei!'),
+    paragraph(
+      approvedBy === 'admin'
+        ? `NooraCare har godkjent prisen for ordre #${order.order_number} på vegne av kunden. Du kan starte vasken.`
+        : `Kunden har godkjent prisen for ordre #${order.order_number}. Du kan starte vasken.`
+    ),
+    rows(priceRows),
+    button('Åpne oppdraget', `${baseUrl(options)}/dashboard/cleaner/${order.id}`),
+    closing(),
+  ];
+
+  return finish(
+    `Prisen er godkjent – ordre #${order.order_number}`,
+    'Prisen er godkjent',
+    blocks,
+    options
+  );
+}
+
+/**
+ * «Kunden avslo prisen» — sent to the order's cleaner when the customer
+ * declined a price above the estimate. `return`: the laundry goes back
+ * unwashed (the order is already ready for delivery). `other`: the customer's
+ * own text, as written; the cleaner counts again or returns the laundry.
+ */
+export function buildCleanerPriceDeclinedEmail(
+  order: OrderForStaffEmail,
+  decline: { choice: 'return' | 'other'; message: string | null },
+  options: CustomerEmailOptions
+): CustomerEmail {
+  const firstName = order.cleaner?.user.full_name.trim().split(/\s+/)[0];
+  const orderPage = `${baseUrl(options)}/dashboard/cleaner/${order.id}`;
+  const blocks: Block[] = [paragraph(firstName ? `Hei ${firstName}!` : 'Hei!')];
+
+  if (decline.choice === 'return') {
+    blocks.push(
+      paragraph(
+        `Kunden har avslått prisen for ordre #${order.order_number} og vil ha tøyet levert tilbake uvasket.`
+      ),
+      paragraph(
+        'Ikke vask tøyet. Lever det tilbake til kunden. Kunden betaler ingenting, og du får ingen utbetaling for dette oppdraget.'
+      ),
+      button('Åpne oppdraget', orderPage),
+      closing()
+    );
+    return finish(
+      `Kunden avslo prisen – lever tøyet tilbake uvasket (ordre #${order.order_number})`,
+      'Kunden avslo prisen',
+      blocks,
+      options
+    );
+  }
+
+  const message = decline.message?.trim() || null;
+  blocks.push(
+    paragraph(`Kunden har avslått prisen for ordre #${order.order_number}. Ikke start vasken.`)
+  );
+  if (message) {
+    blocks.push(paragraph(`Kunden skriver: «${message}»`));
+  }
+  blocks.push(
+    paragraph(
+      'Åpne oppdraget og velg hva du gjør: tell opp vasken på nytt, eller lever tøyet tilbake uvasket. Er du usikker, ring kunden – nummeret står på oppdragssiden.'
+    ),
+    button('Åpne oppdraget', orderPage),
+    closing()
+  );
+  return finish(
+    `Kunden avslo prisen – ordre #${order.order_number}`,
+    'Kunden avslo prisen',
     blocks,
     options
   );

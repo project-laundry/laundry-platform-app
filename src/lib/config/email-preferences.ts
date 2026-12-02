@@ -8,6 +8,9 @@ export type CustomerEmailKind =
   | 'cleaner_confirmed'
   | 'pickup_reminder'
   | 'picked_up'
+  | 'wash_counted'
+  | 'price_approval'
+  | 'returned_unwashed'
   | 'price_receipt'
   | 'payment_failed'
   | 'delivered'
@@ -29,7 +32,10 @@ export const CUSTOMER_EMAIL_KINDS: CustomerEmailKindInfo[] = [
   { id: 'cleaner_confirmed', label: 'Renseren din er på plass', description: 'Når en renser er tildelt en bestilling som ventet.', optional: true },
   { id: 'pickup_reminder', label: 'Påminnelse om henting', description: 'Kvelden før vi henter.', optional: true },
   { id: 'picked_up', label: 'Tøyet er hentet', description: 'Når renseren har hentet tøyet.', optional: true },
-  { id: 'price_receipt', label: 'Pris og kvittering', description: 'Når prisen er satt og betalingen sendes til Vipps.', optional: false },
+  { id: 'wash_counted', label: 'Vasken er talt opp', description: 'Når renseren har talt opp vasken og satt prisen.', optional: false },
+  { id: 'price_approval', label: 'Prisen må godkjennes', description: 'Når prisen er høyere enn estimatet ditt og du må svare før vasken starter. Du får en påminnelse hver dag til du har svart.', optional: false },
+  { id: 'returned_unwashed', label: 'Tøyet leveres tilbake uvasket', description: 'Når renseren eller NooraCare har registrert at tøyet leveres tilbake uvasket.', optional: false },
+  { id: 'price_receipt', label: 'Tøyet er ferdig vasket', description: 'Når tøyet er ferdig og betalingen sendes til Vipps.', optional: false },
   { id: 'payment_failed', label: 'Betalingen gikk ikke gjennom', description: 'Hvis Vipps ikke får trukket beløpet.', optional: false },
   { id: 'delivered', label: 'Tøyet er levert', description: 'Når tøyet er levert tilbake.', optional: true },
   { id: 'evaluation', label: 'Spørsmål om hvordan det gikk', description: 'Dagen etter at tøyet er levert.', optional: true },

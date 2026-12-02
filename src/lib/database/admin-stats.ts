@@ -2,6 +2,7 @@
 
 import { createAdminClient } from '@/lib/supabase/admin';
 import { orphanPendingCutoffIso } from '@/lib/utils/payment-status';
+import { ACTIVE_STATUSES } from '@/lib/utils/order-status';
 
 /** `null` = the count query failed. The page shows an error, never 0. */
 export interface AdminOverviewCounts {
@@ -11,15 +12,6 @@ export interface AdminOverviewCounts {
   failedPayments: number | null;
   customers: number | null;
 }
-
-const ACTIVE_ORDER_STATUSES = [
-  'pending_assignment',
-  'pickup_scheduled',
-  'picked_up',
-  'in_cleaning',
-  'ready_for_delivery',
-  'out_for_delivery',
-];
 
 /** A head-only count result → number, or null when the query errored. */
 function countOrNull(result: { count: number | null; error: unknown }, label: string): number | null {
@@ -46,7 +38,7 @@ export async function getAdminOverviewCounts(): Promise<AdminOverviewCounts> {
       supabase
         .from('orders')
         .select('id', { count: 'exact', head: true })
-        .in('status', ACTIVE_ORDER_STATUSES),
+        .in('status', ACTIVE_STATUSES),
       supabase
         .from('cleaners')
         .select('id', { count: 'exact', head: true })

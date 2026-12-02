@@ -4,20 +4,28 @@ import { Check, Info } from 'lucide-react';
 import { requireViewer } from '@/lib/auth/view-as';
 import { getCleanerByUserId } from '@/lib/database/cleaners';
 import { getOrderByIdAndCleanerId } from '@/lib/database/orders';
+import { getOrderEvents } from '@/lib/database/order-events';
 import { getPaymentsByOrderId } from '@/lib/database/payments';
 import { hasLivePayment } from '@/lib/utils/payment-status';
-import { OrderStep } from './OrderStep';
+import { OrderTimeline } from '@/components/orders/OrderTimeline';
+import { PickupStep } from './PickupStep';
+import { CountStep } from './CountStep';
+import { AwaitingApprovalStep } from './AwaitingApprovalStep';
+import { PriceDeclinedStep } from './PriceDeclinedStep';
+import { StartWashStep } from './StartWashStep';
+import { WashingStep } from './WashingStep';
+import { DeliverStep } from './DeliverStep';
+import type { OrderDoor } from './step-ui';
 import {
   IRONING_OFFERED,
   formatKr,
   formatKrExact,
-  getEmptyIroningDetails,
-  isChargeHeldForPriceReview,
   isIroningGroupOffered,
 } from '@/lib/config/pricing';
 import { monthKeyInOslo, monthLabel, payoutDueDate } from '@/lib/utils/payout';
 import { getPickupTimeRangeLabel } from '@/lib/config/pickup-times';
 import { deliveryCleanerText } from '@/lib/config/delivery';
+import { latestPriceDeclineMessage } from '@/lib/config/price-approval';
 import { buildSingleDestinationUrl } from '@/lib/utils/route';
 import { todayInOslo } from '@/lib/utils/date';
 import type { CustomerEstimate, OrderStatus } from '@/types/database';
@@ -31,34 +39,36 @@ const STATUS_CONFIG: Record<OrderStatus, { label: string; className: string }> =
   pending_assignment: { label: 'Venter på tildeling', className: 'bg-amber-50 text-amber-800' },
   pickup_scheduled: { label: 'Skal hentes', className: 'bg-nordic-blue/10 text-nordic-blue' },
   picked_up: { label: 'Hentet', className: 'bg-nordic-blue/10 text-nordic-blue' },
+  awaiting_price_approval: { label: 'Venter på kunden', className: 'bg-amber-50 text-amber-800' },
+  price_declined: { label: 'Pris avslått', className: 'bg-amber-50 text-amber-800' },
+  ready_to_wash: { label: 'Klar til vask', className: 'bg-nordic-blue/10 text-nordic-blue' },
   in_cleaning: { label: 'Vaskes', className: 'bg-nordic-blue/10 text-nordic-blue' },
+  in_ironing: { label: 'Strykes', className: 'bg-nordic-blue/10 text-nordic-blue' },
   ready_for_delivery: { label: 'Klar til levering', className: 'bg-sea-green/10 text-sea-green' },
   out_for_delivery: { label: 'Leveres', className: 'bg-sea-green/10 text-sea-green' },
   completed: { label: 'Fullført', className: 'bg-cream-dark/60 text-medium-gray' },
   cancelled: { label: 'Kansellert', className: 'bg-red-50 text-red-700' },
 };
 
-// The cleaner's journey. picked_up and out_for_delivery belong to the (dormant)
-// driver flow and are never entered when the cleaner runs pickup and delivery —
-// an old order in one of them shows its place in the journey but has no button.
-const JOURNEY = ['Hent', 'Vask', 'Lever'];
+// The cleaner's journey: pick up, count, wash (and iron), deliver.
+// out_for_delivery belongs to the (dormant) driver flow — an old order in it
+// shows its place in the journey but has no button.
+const JOURNEY = ['Hent', 'Tell opp', 'Vask', 'Lever'];
 const JOURNEY_POSITION: Partial<Record<OrderStatus, number>> = {
   pickup_scheduled: 0,
   picked_up: 1,
-  in_cleaning: 1,
-  ready_for_delivery: 2,
-  out_for_delivery: 2,
-  completed: 3,
+  awaiting_price_approval: 1,
+  price_declined: 1,
+  ready_to_wash: 2,
+  in_cleaning: 2,
+  in_ironing: 2,
+  ready_for_delivery: 3,
+  out_for_delivery: 3,
+  completed: 4,
 };
-const STEP_BY_STATUS: Partial<Record<OrderStatus, 'pickup' | 'wash' | 'deliver'>> = {
-  pickup_scheduled: 'pickup',
-  in_cleaning: 'wash',
-  ready_for_delivery: 'deliver',
-};
-const DRIVER_STATUS_INFO: Partial<Record<OrderStatus, string>> = {
-  picked_up: 'Tøyet er hentet og på vei til deg.',
-  out_for_delivery: 'Tøyet er på vei til kunden.',
-};
+
+const CARD =
+  'rounded-3xl border border-cream-dark/80 bg-warm-white/80 p-5 shadow-[var(--shadow-card)] backdrop-blur';
 
 // Format date for display
 function formatDate(dateStr: string): string {
@@ -118,7 +128,7 @@ export default async function OrderDetailsPage({ params }: OrderDetailsPageProps
 
   const statusConfig = STATUS_CONFIG[order.status];
   const customerName = order.customer.user.full_name;
-  const step = STEP_BY_STATUS[order.status];
+  const customerFirstName = customerName.split(' ')[0];
   const journeyPosition = JOURNEY_POSITION[order.status];
   const isActive = order.status !== 'completed' && order.status !== 'cancelled';
 
@@ -131,26 +141,30 @@ export default async function OrderDetailsPage({ params }: OrderDetailsPageProps
       : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
           `${order.street}, ${order.postal_code} ${order.city}`
         )}`;
+  const door: OrderDoor = {
+    street: order.street,
+    postalCode: order.postal_code,
+    city: order.city,
+    instructions: order.special_instructions_address || null,
+    mapsUrl,
+    phone: customerPhone,
+  };
   // The pickup and delivery steps show the door themselves; everywhere else
   // an active order lists it under «Om ordren».
-  const doorInDetails = isActive && step !== 'pickup' && step !== 'deliver';
+  const doorInDetails =
+    isActive && order.status !== 'pickup_scheduled' && order.status !== 'ready_for_delivery';
+  // The start-wash and washing steps show the customer's wash note themselves.
+  const washNoteInStep = order.status === 'ready_to_wash' || order.status === 'in_cleaning';
 
   const needsIroning = IRONING_OFFERED && order.needs_ironing;
+  // The count step's ironing counter starts at what the customer ordered.
+  const orderedIroningSets =
+    needsIroning && order.customer_estimate?.iron_bedding ? order.customer_estimate.bedding_sets : 0;
+  // After the count: the sets the cleaner counted (a counted 0 is stored as null).
+  const ironedBeddingSets = order.ironing_details?.bedding ?? 0;
 
-  // Until the cleaner has priced the order, the ironing counter starts at what
-  // the customer ordered. Once priced, the saved count is shown as it is (a
-  // saved 0 is stored as null and must stay 0).
-  const orderedIroning =
-    needsIroning &&
-    order.total_cost_ore === null &&
-    isIroningGroupOffered('bedding') &&
-    order.customer_estimate?.iron_bedding
-      ? { ...getEmptyIroningDetails(), bedding: order.customer_estimate.bedding_sets }
-      : null;
-
-  // Marking the order ready charges the customer at the saved price, so the
-  // count and the price are locked — and listed — from ready_for_delivery on.
-  const priceLocked = order.status !== 'in_cleaning' && order.wash_loads > 0;
+  // The count sets the price, so the count and the price are listed from then on.
+  const counted = order.wash_loads > 0;
 
   // After «Bekreft og belast» the charge can fail at Vipps: the order still
   // moves on, but the cleaner must not be told the customer paid. Only orders
@@ -160,16 +174,110 @@ export default async function OrderDetailsPage({ params }: OrderDetailsPageProps
     order.total_cost_ore !== null &&
     order.total_cost_ore > 0;
   const payments = chargeExpected ? await getPaymentsByOrderId(order.id) : [];
-  // Price guard: the charge was never created because the price is far above
-  // the customer's estimate and an admin reviews it first. That is not a
-  // failed charge, so it gets its own message.
-  const chargeHeld = chargeExpected && isChargeHeldForPriceReview(order, payments.length);
-  const chargeFailed = chargeExpected && !chargeHeld && !hasLivePayment(payments);
+  const chargeFailed = chargeExpected && !hasLivePayment(payments);
+
+  // The feed starts being useful once the laundry is picked up.
+  const showHistory = order.status !== 'pickup_scheduled';
+  const events = showHistory ? await getOrderEvents(order.id) : null;
 
   // A completed order is paid out with the month it was completed in.
   const payoutDue = order.completed_at
     ? payoutDueDate(monthKeyInOslo(new Date(order.completed_at)))
     : null;
+
+  // The one thing to do now — ONE step component per status. A status without
+  // a case has no button for the cleaner.
+  let step: React.ReactNode = null;
+  switch (order.status) {
+    case 'pickup_scheduled':
+      step = (
+        <PickupStep
+          orderId={order.id}
+          orderNumber={order.order_number}
+          customerFirstName={customerFirstName}
+          door={door}
+          pickupWhen={`${formatDate(order.scheduled_date)} · kl. ${getPickupTimeRangeLabel()}`}
+          pickupDue={order.scheduled_date <= todayInOslo()}
+        />
+      );
+      break;
+    case 'picked_up':
+      step = (
+        <CountStep
+          orderId={order.id}
+          needsIroning={needsIroning}
+          initialIronedBeddingSets={orderedIroningSets}
+          promo={order.promo}
+          estimatedTotalOre={order.customer_estimate?.estimated_total_ore ?? null}
+        />
+      );
+      break;
+    case 'awaiting_price_approval':
+      step = (
+        <AwaitingApprovalStep
+          washLoads={order.wash_loads}
+          ironedBeddingSets={ironedBeddingSets}
+          totalCostOre={order.total_cost_ore}
+          note={order.pricing_notes}
+          customerPhone={customerPhone}
+        />
+      );
+      break;
+    case 'price_declined':
+      step = (
+        <PriceDeclinedStep
+          orderId={order.id}
+          customerMessage={latestPriceDeclineMessage(events)}
+          customerPhone={customerPhone}
+          needsIroning={needsIroning}
+          initialIronedBeddingSets={ironedBeddingSets}
+          initialWashLoads={order.wash_loads}
+          promo={order.promo}
+          estimatedTotalOre={order.customer_estimate?.estimated_total_ore ?? null}
+        />
+      );
+      break;
+    case 'ready_to_wash':
+      step = (
+        <StartWashStep
+          orderId={order.id}
+          washLoads={order.wash_loads}
+          ironedBeddingSets={ironedBeddingSets}
+          washInstructions={order.special_instructions || null}
+        />
+      );
+      break;
+    case 'in_cleaning':
+      step = (
+        <WashingStep
+          orderId={order.id}
+          washLoads={order.wash_loads}
+          ironedBeddingSets={ironedBeddingSets}
+          totalCostOre={order.total_cost_ore}
+          washInstructions={order.special_instructions || null}
+        />
+      );
+      break;
+    // PART 3 adds here: case 'in_ironing'.
+    case 'ready_for_delivery':
+      step = (
+        <DeliverStep
+          orderId={order.id}
+          customerFirstName={customerFirstName}
+          door={door}
+          delivery={{
+            ifAbsent: order.delivery_if_absent,
+            instructions: order.delivery_instructions,
+          }}
+          totalCostOre={order.total_cost_ore}
+          chargeFailed={chargeFailed}
+          returnedUnwashed={order.returned_unwashed}
+        />
+      );
+      break;
+    default:
+      break;
+  }
 
   return (
     <div className="min-h-screen bg-cream text-dark-gray">
@@ -205,7 +313,7 @@ export default async function OrderDetailsPage({ params }: OrderDetailsPageProps
 
         {/* Where the order is on its way from pickup to delivery */}
         {journeyPosition !== undefined && (
-          <ol className="grid grid-cols-3 gap-2">
+          <ol className="grid grid-cols-4 gap-2">
             {JOURNEY.map((label, index) => {
               const done = index < journeyPosition;
               const current = index === journeyPosition;
@@ -235,59 +343,34 @@ export default async function OrderDetailsPage({ params }: OrderDetailsPageProps
         )}
 
         {/* The one thing to do now */}
-        {step && (
-          <OrderStep
-            key={order.status}
-            orderId={order.id}
-            orderNumber={order.order_number}
-            step={step}
-            customerFirstName={customerName.split(' ')[0]}
-            door={{
-              street: order.street,
-              postalCode: order.postal_code,
-              city: order.city,
-              instructions: order.special_instructions_address || null,
-              mapsUrl,
-              phone: customerPhone,
-            }}
-            delivery={{
-              ifAbsent: order.delivery_if_absent,
-              instructions: order.delivery_instructions,
-            }}
-            pickupWhen={`${formatDate(order.scheduled_date)} · kl. ${getPickupTimeRangeLabel()}`}
-            pickupDue={order.scheduled_date <= todayInOslo()}
-            washInstructions={order.special_instructions || null}
-            needsIroning={needsIroning}
-            initialWashLoads={order.wash_loads || 0}
-            initialIroningDetails={order.ironing_details ?? orderedIroning}
-            initialNotes={order.pricing_notes}
-            promo={order.promo}
-            totalCostOre={order.total_cost_ore}
-            chargeFailed={chargeFailed}
-            chargeHeld={chargeHeld}
-            estimatedTotalOre={order.customer_estimate?.estimated_total_ore ?? null}
-          />
-        )}
+        {step}
 
-        {DRIVER_STATUS_INFO[order.status] && (
+        {order.status === 'out_for_delivery' && (
           <div className="flex items-start gap-2 rounded-2xl bg-cream/70 px-3.5 py-2.5 text-sm text-medium-gray">
             <Info className="mt-0.5 size-4 shrink-0 text-sea-green" />
-            <p>{DRIVER_STATUS_INFO[order.status]}</p>
+            <p>Tøyet er på vei til kunden.</p>
           </div>
         )}
 
         {order.status === 'completed' && (
-          <section className="rounded-3xl border border-cream-dark/80 bg-warm-white/80 p-5 shadow-[var(--shadow-card)] backdrop-blur">
+          <section className={CARD}>
             <h2 className="font-serif text-2xl font-semibold text-dark-gray">Oppdraget er fullført</h2>
-            {order.cleaner_payout_ore !== null && payoutDue && (
+            {order.returned_unwashed ? (
               <p className="mt-1 text-medium-gray">
-                Du får{' '}
-                <span className="font-semibold tabular-nums text-dark-gray">
-                  {formatKrExact(order.cleaner_payout_ore)}
-                </span>{' '}
-                for dette oppdraget, utbetalt innen {Number(payoutDue.slice(8, 10))}.{' '}
-                {monthLabel(payoutDue.slice(0, 7))}.
+                Tøyet ble levert tilbake uvasket. Oppdraget gir ingen utbetaling.
               </p>
+            ) : (
+              order.cleaner_payout_ore !== null &&
+              payoutDue && (
+                <p className="mt-1 text-medium-gray">
+                  Du får{' '}
+                  <span className="font-semibold tabular-nums text-dark-gray">
+                    {formatKrExact(order.cleaner_payout_ore)}
+                  </span>{' '}
+                  for dette oppdraget, utbetalt innen {Number(payoutDue.slice(8, 10))}.{' '}
+                  {monthLabel(payoutDue.slice(0, 7))}.
+                </p>
+              )
             )}
           </section>
         )}
@@ -331,7 +414,7 @@ export default async function OrderDetailsPage({ params }: OrderDetailsPageProps
               </DetailRow>
             )}
             {/* The delivery step shows this itself */}
-            {isActive && step !== 'deliver' && order.delivery_if_absent && (
+            {isActive && order.status !== 'ready_for_delivery' && order.delivery_if_absent && (
               <DetailRow label="Ved levering">
                 {deliveryCleanerText(order.delivery_if_absent)}
                 {order.delivery_instructions && (
@@ -363,20 +446,19 @@ export default async function OrderDetailsPage({ params }: OrderDetailsPageProps
               </DetailRow>
             )}
             {needsIroning && <DetailRow label="Stryking">Sengetøyet skal strykes</DetailRow>}
-            {/* The wash step shows the customer's note itself */}
-            {order.special_instructions && step !== 'wash' && (
+            {order.special_instructions && !washNoteInStep && (
               <DetailRow label="Fra kunden">
                 <span className="whitespace-pre-line">{order.special_instructions}</span>
               </DetailRow>
             )}
-            {priceLocked && (
+            {counted && (
               <>
                 <DetailRow label="Antall vask">
                   <span className="tabular-nums">{order.wash_loads}</span>
                 </DetailRow>
-                {order.ironing_details && order.ironing_details.bedding > 0 && (
-                  <DetailRow label="Strøkne sengetøysett">
-                    <span className="tabular-nums">{order.ironing_details.bedding}</span>
+                {ironedBeddingSets > 0 && (
+                  <DetailRow label="Sengetøysett til stryking">
+                    <span className="tabular-nums">{ironedBeddingSets}</span>
                   </DetailRow>
                 )}
                 {order.total_cost_ore !== null && (
@@ -392,7 +474,7 @@ export default async function OrderDetailsPage({ params }: OrderDetailsPageProps
                   </DetailRow>
                 )}
                 {order.pricing_notes && (
-                  <DetailRow label="Notat om prisen">
+                  <DetailRow label="Notat til kunden">
                     <span className="whitespace-pre-line">{order.pricing_notes}</span>
                   </DetailRow>
                 )}
@@ -400,6 +482,13 @@ export default async function OrderDetailsPage({ params }: OrderDetailsPageProps
             )}
           </dl>
         </section>
+
+        {showHistory && (
+          <section className={CARD}>
+            <h2 className="mb-3 font-serif text-lg font-semibold text-dark-gray">Historikk</h2>
+            <OrderTimeline events={events} audience="cleaner" />
+          </section>
+        )}
       </main>
     </div>
   );

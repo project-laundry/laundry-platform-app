@@ -16,6 +16,7 @@ import { EMAIL_PREFERENCES_PATH } from '@/lib/config/email-preferences';
 import { SATISFACTION_QUESTION, evaluationPath } from '@/lib/config/evaluation';
 import { PICKUP_TIME_RANGE } from '@/lib/config/pickup-times';
 import { WASH_RULE_CUSTOMER_TEXT } from '@/lib/config/washing';
+import { DELIVERY_STATUSES } from '@/lib/utils/order-status';
 import {
   PRICING,
   calculateOrderPrice,
@@ -320,20 +321,16 @@ export function buildOrderConfirmationEmail(
   );
 }
 
-// ─── #26 Price set + receipt ────────────────────────────────────────────────
+// ─── Wash counted ───────────────────────────────────────────────────────────
 
 /**
- * Sent when the cleaner marks the order ready and the Vipps charge is created
- * (and again by the admin's «Belast på nytt» for the new charge). Doubles as
- * the receipt: the full price lines, the promo deduction and the Vipps
- * reference. The checkout estimate is not mentioned. `payment` is null for a
- * 0-total order (100 % promo) — nothing is charged then.
+ * The price lines of a counted order: machines, ironing, pickup/delivery,
+ * service fee, the minimum when it applied, the promo deduction and the
+ * total. The line-by-line breakdown is only shown when it reproduces the
+ * stored total exactly (it always does for a cleaner- or admin-priced order
+ * under the current PRICING); otherwise only the total is shown.
  */
-export function buildPriceReceiptEmail(
-  order: OrderForCustomerEmail,
-  payment: Pick<Payment, 'provider_reference'> | null,
-  options: CustomerEmailOptions
-): CustomerEmail {
+function countedPriceRows(order: OrderForCustomerEmail): Row[] {
   const total = order.total_cost_ore ?? 0;
   const discount = order.promo?.discount_ore ?? 0;
   const breakdown = calculateOrderPrice({
@@ -341,66 +338,216 @@ export function buildPriceReceiptEmail(
     ironing_details: order.ironing_details,
   });
 
-  // The line-by-line breakdown is only shown when it reproduces the stored
-  // total exactly (it always does for a cleaner- or admin-priced order under
-  // the current PRICING); otherwise the receipt shows the total alone.
-  const priceRows: Row[] = [];
+  const list: Row[] = [];
   if (breakdown.total_ore - discount === total) {
-    priceRows.push({
+    list.push({
       label: `Vask – ${order.wash_loads} ${order.wash_loads === 1 ? 'maskin' : 'maskiner'} à ${formatKr(PRICING.price_per_load_ore)}`,
       value: formatKrExact(breakdown.loads_subtotal_ore),
     });
     if (breakdown.ironing_subtotal_ore > 0) {
-      priceRows.push({ label: 'Stryking', value: formatKrExact(breakdown.ironing_subtotal_ore) });
+      list.push({ label: 'Stryking', value: formatKrExact(breakdown.ironing_subtotal_ore) });
     }
-    priceRows.push(
+    list.push(
       { label: 'Henting og levering', value: formatKrExact(breakdown.pickup_delivery_ore) },
       { label: 'Servicegebyr', value: formatKrExact(breakdown.service_fee_ore) }
     );
     if (breakdown.minimum_applied) {
-      priceRows.push({ label: 'Minstepris per bestilling', value: formatKrExact(breakdown.total_ore) });
+      list.push({ label: 'Minstepris per bestilling', value: formatKrExact(breakdown.total_ore) });
     }
     if (order.promo && discount > 0) {
-      priceRows.push({ label: `Rabatt (${order.promo.code})`, value: `−${formatKrExact(discount)}` });
+      list.push({ label: `Rabatt (${order.promo.code})`, value: `−${formatKrExact(discount)}` });
     }
   }
-  priceRows.push({ label: 'Totalt', value: formatKrExact(total), strong: true });
+  list.push({ label: 'Totalt', value: formatKrExact(total), strong: true });
+  return list;
+}
+
+/**
+ * «Vasken er talt opp» — sent when the cleaner (or an admin on the cleaner's
+ * behalf) has counted the washes and the order is ready to wash. Tells the
+ * customer the count, the price and the discount BEFORE the wash starts, and
+ * the cleaner's note when there is one (unreviewed, as written). The checkout
+ * estimate is not mentioned. Nothing is charged yet.
+ */
+export function buildWashCountedEmail(
+  order: OrderForCustomerEmail,
+  options: CustomerEmailOptions
+): CustomerEmail {
+  const total = order.total_cost_ore ?? 0;
+  const note = order.pricing_notes?.trim() || null;
 
   const blocks: Block[] = [
     greeting(order),
-    paragraph('Tøyet ditt er ferdig vasket, og renseren har satt den endelige prisen. Her er kvitteringen din.'),
+    paragraph('Renseren har talt opp vasken din. Her er antallet og prisen.'),
+    heading(`Bestilling #${order.order_number}`),
+    rows(countedPriceRows(order)),
+  ];
+  if (note) {
+    blocks.push(paragraph(`Fra renseren: «${note}»`));
+  }
+  blocks.push(
+    heading('Hva skjer nå'),
+    paragraph(
+      total > 0
+        ? `Neste steg er at renseren vasker tøyet. ${formatKrExact(total)} trekkes via Vipps-avtalen din når tøyet er ferdig vasket. Du trenger ikke gjøre noe.`
+        : 'Neste steg er at renseren vasker tøyet. Rabatten dekker hele beløpet – ingenting trekkes fra Vipps-avtalen din.'
+    ),
+    button('Se bestillingen', orderUrl(order, options)),
+    closing()
+  );
+
+  return finishCustomer(
+    `Vasken er talt opp – ${formatKrExact(total)} for bestilling #${order.order_number}`,
+    'Vasken er talt opp',
+    blocks,
+    options
+  );
+}
+
+// ─── Price approval (request + daily reminder) ──────────────────────────────
+
+/**
+ * Sent when the wash count gave a price above the customer's estimate and the
+ * order waits in awaiting_price_approval (`kind` = 'request'), and once a day
+ * by the reminder cron for as long as it stays there (`kind` = 'reminder').
+ * Carries the cleaner's note (unreviewed, as written), the count, the price
+ * lines, the discount and the customer's own estimate, and links to the order
+ * page — approving or declining needs a login, so the e-mail has no approve
+ * link of its own. Nothing is charged before the laundry is done.
+ */
+export function buildPriceApprovalEmail(
+  order: OrderForCustomerEmail,
+  options: CustomerEmailOptions,
+  kind: 'request' | 'reminder' = 'request'
+): CustomerEmail {
+  const total = order.total_cost_ore ?? 0;
+  const note = order.pricing_notes?.trim() || null;
+  const estimate = order.customer_estimate?.estimated_total_ore ?? null;
+  const reminder = kind === 'reminder';
+
+  const priceRows = countedPriceRows(order);
+  if (estimate !== null) {
+    priceRows.push({ label: 'Estimatet ditt', value: `ca. ${formatKr(estimate)}` });
+  }
+
+  const blocks: Block[] = [
+    greeting(order),
+    paragraph(
+      reminder
+        ? 'Vi venter fortsatt på svaret ditt. Renseren har talt opp vasken, og prisen ble høyere enn estimatet ditt. Vasken starter ikke før du har svart.'
+        : 'Renseren har talt opp vasken, og prisen ble høyere enn estimatet ditt. Vasken starter ikke før du har svart.'
+    ),
+  ];
+  if (note) {
+    blocks.push(paragraph(`Fra renseren: «${note}»`));
+  }
+  blocks.push(
     heading(`Bestilling #${order.order_number}`),
     rows(priceRows),
-    paragraph('Den endelige prisen er basert på hvor mye tøy du faktisk sendte.'),
+    heading('Hva gjør du nå'),
+    paragraph(
+      'Logg inn og velg «Godkjenn» eller «Avslå» på bestillingssiden. Avslår du, kan du få tøyet levert tilbake uvasket uten å betale noe, eller skrive hva du ønsker i stedet.'
+    ),
+    paragraph(
+      total > 0
+        ? `Godkjenner du, trekkes ${formatKrExact(total)} via Vipps-avtalen din når tøyet er ferdig vasket.`
+        : 'Godkjenner du, dekker rabatten hele beløpet – ingenting trekkes fra Vipps-avtalen din.'
+    )
+  );
+  if (!reminder) {
+    blocks.push(paragraph('Du får en påminnelse hver dag til du har svart.'));
+  }
+  blocks.push(button('Se prisen og svar', orderUrl(order, options)), closing());
+
+  return finishCustomer(
+    reminder
+      ? `Påminnelse: prisen for bestilling #${order.order_number} venter på svaret ditt`
+      : `Godkjenn prisen for bestilling #${order.order_number} – ${formatKrExact(total)}`,
+    reminder ? 'Prisen venter på svaret ditt' : 'Godkjenn prisen før vasken starter',
+    blocks,
+    options
+  );
+}
+
+// ─── Returned unwashed ──────────────────────────────────────────────────────
+
+/**
+ * Sent when the cleaner or an admin has registered that the laundry goes back
+ * unwashed (the customer declined the price with a message, and no new price
+ * was agreed). NOT sent when the customer chose «Lever tøyet tilbake uvasket»
+ * themselves on the order page. States that nothing is charged; promises no
+ * delivery time.
+ */
+export function buildReturnedUnwashedEmail(
+  order: OrderForCustomerEmail,
+  options: CustomerEmailOptions
+): CustomerEmail {
+  const blocks: Block[] = [
+    greeting(order),
+    paragraph(
+      `Tøyet ditt for bestilling #${order.order_number} blir levert tilbake uvasket. Du betaler ingenting for denne bestillingen – ingenting trekkes fra Vipps-avtalen din.`
+    ),
+    heading('Levering'),
+    paragraph(
+      order.delivery_if_absent
+        ? `Renseren leverer tøyet tilbake til ${order.street}, ${order.postal_code} ${order.city}. ${deliveryEmailSentence(order.delivery_if_absent)}`
+        : `Renseren leverer tøyet tilbake til ${order.street}, ${order.postal_code} ${order.city}.`
+    ),
+    button('Se bestillingen', orderUrl(order, options)),
+    closing(),
   ];
 
-  if (order.actual_weight_kg !== null) {
-    blocks.push(rows([{ label: 'Veid', value: `${order.actual_weight_kg} kg` }]));
-  }
-  if (order.pricing_notes) {
-    blocks.push(paragraph(`Fra renseren: «${order.pricing_notes}»`));
+  return finishCustomer(
+    `Tøyet leveres tilbake uvasket – bestilling #${order.order_number}`,
+    'Tøyet leveres tilbake uvasket',
+    blocks,
+    options
+  );
+}
+
+// ─── #26 Laundry done, payment sent to Vipps ────────────────────────────────
+
+/**
+ * Sent when the order is marked ready and the Vipps charge is created, and
+ * again by the admin's «Belast på nytt» for the new charge. Short on purpose:
+ * the customer got the count and the price in «Vasken er talt opp». `payment`
+ * is null for a 0-total order (100 % promo) — nothing is charged then.
+ * A re-charge of an already delivered order (status completed) says nothing
+ * about the laundry being ready and has no delivery section.
+ */
+export function buildPriceReceiptEmail(
+  order: OrderForCustomerEmail,
+  payment: Pick<Payment, 'provider_reference'> | null,
+  options: CustomerEmailOptions
+): CustomerEmail {
+  const total = order.total_cost_ore ?? 0;
+  const awaitingDelivery = DELIVERY_STATUSES.includes(order.status);
+
+  const blocks: Block[] = [greeting(order)];
+  if (awaitingDelivery) {
+    blocks.push(paragraph('Tøyet ditt er ferdig vasket og klart for levering.'));
   }
 
-  blocks.push(heading('Betaling'));
   if (total > 0) {
     blocks.push(
       paragraph(
-        `${formatKrExact(total)} trekkes automatisk via Vipps-avtalen din i løpet av et par dager. Du trenger ikke gjøre noe.`
+        `Betalingen på ${formatKrExact(total)} for bestilling #${order.order_number} er sendt til Vipps. Beløpet trekkes automatisk via Vipps-avtalen din i løpet av et par dager. Du trenger ikke gjøre noe.`
       )
     );
     if (payment?.provider_reference) {
       blocks.push(rows([{ label: 'Vipps-referanse', value: payment.provider_reference }]));
     }
   } else {
-    blocks.push(paragraph('Rabatten dekker hele beløpet – ingenting trekkes fra Vipps-avtalen din.'));
+    blocks.push(
+      paragraph(
+        `Du skal ikke betale noe for bestilling #${order.order_number} – rabatten dekker hele beløpet.`
+      )
+    );
   }
 
   // Delivery is next: repeat the customer's own answer for "nobody home" while
-  // it can still be changed. Left out on a re-charge after delivery
-  // (retryChargeAction on a completed order) and on orders from before the
-  // choice existed.
-  const awaitingDelivery =
-    order.status === 'ready_for_delivery' || order.status === 'out_for_delivery';
+  // it can still be changed. Left out on a re-charge after delivery and on
+  // orders from before the choice existed.
   if (awaitingDelivery && order.delivery_if_absent) {
     const deliveryNote = order.delivery_instructions?.trim() || null;
     blocks.push(
@@ -419,12 +566,8 @@ export function buildPriceReceiptEmail(
 
   blocks.push(button('Se bestillingen', orderUrl(order, options)), closing());
 
-  return finishCustomer(
-    `Prisen er satt – ${formatKrExact(total)} for bestilling #${order.order_number}`,
-    'Prisen er satt',
-    blocks,
-    options
-  );
+  const title = awaitingDelivery ? 'Tøyet ditt er ferdig vasket' : 'Betalingen er sendt til Vipps';
+  return finishCustomer(`${title} – bestilling #${order.order_number}`, title, blocks, options);
 }
 
 // ─── #28 Payment failed ─────────────────────────────────────────────────────
@@ -520,7 +663,11 @@ export function buildOrderDeliveredEmail(
 ): CustomerEmail {
   const blocks: Block[] = [
     greeting(order),
-    paragraph(`Tøyet ditt er levert, og bestilling #${order.order_number} er fullført.`),
+    paragraph(
+      order.returned_unwashed
+        ? `Tøyet ditt er levert tilbake uvasket, og bestilling #${order.order_number} er avsluttet.`
+        : `Tøyet ditt er levert, og bestilling #${order.order_number} er fullført.`
+    ),
     heading('Levering'),
     rows([
       { label: 'Levert', value: formatLongDate(order.delivery_date) },

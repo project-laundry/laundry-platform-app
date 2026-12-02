@@ -13,6 +13,9 @@ describe('wantsEmail', () => {
   it('always sends a kind that cannot be turned off, whatever is stored', () => {
     expect(wantsEmail({ order_confirmation: false, price_receipt: false }, 'order_confirmation')).toBe(true);
     expect(wantsEmail({ price_receipt: false }, 'price_receipt')).toBe(true);
+    expect(wantsEmail({ wash_counted: false }, 'wash_counted')).toBe(true);
+    expect(wantsEmail({ price_approval: false }, 'price_approval')).toBe(true);
+    expect(wantsEmail({ returned_unwashed: false }, 'returned_unwashed')).toBe(true);
   });
 
   it('sends an optional kind when nothing or true is stored', () => {

@@ -2,6 +2,7 @@ import { redirect, notFound } from 'next/navigation';
 import { ViewAsBanner } from '@/components/layout/ViewAsBanner';
 import { getViewer, getViewerCustomer } from '@/lib/auth/view-as';
 import { getOrderWithDetailsByIdAndCustomerId } from '@/lib/database/orders';
+import { getOrderEvents } from '@/lib/database/order-events';
 import { OrderDetailsView } from '@/components/orders/OrderDetailsView';
 
 interface OrderPageProps {
@@ -27,9 +28,11 @@ export default async function OrderDetailPage({ params }: OrderPageProps) {
     notFound();
   }
 
+  const events = await getOrderEvents(order.id);
+
   return (
     <>
-      <OrderDetailsView order={order} />
+      <OrderDetailsView order={order} events={events} viewOnly={viewer.viewAs} />
       <ViewAsBanner />
     </>
   );

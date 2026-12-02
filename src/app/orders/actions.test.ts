@@ -45,6 +45,7 @@ vi.mock('@/lib/services/customer-emails', () => ({
   sendPickupRescheduledEmail: vi.fn(),
 }));
 vi.mock('@/lib/services/staff-emails', () => ({ sendCleanerPickupRescheduledEmails: vi.fn() }));
+vi.mock('@/lib/services/price-approval', () => ({ approvePrice: vi.fn(), declinePrice: vi.fn() }));
 vi.mock('@/app/dashboard/subscription/actions', () => ({ cancelSubscriptionAction: vi.fn() }));
 
 // SUBSCRIPTIONS_OFFERED is a constant (false in the first version). The getter
@@ -78,6 +79,7 @@ import { isVippsForceAcceptAllowed, pickVippsTestPhone } from '@/lib/payments/vi
 import { cancelSubscriptionAction } from '@/app/dashboard/subscription/actions';
 import { sendOrderCancelledEmail, sendPickupRescheduledEmail } from '@/lib/services/customer-emails';
 import { sendCleanerPickupRescheduledEmails } from '@/lib/services/staff-emails';
+import { approvePrice, declinePrice } from '@/lib/services/price-approval';
 import { todayInOslo, tomorrowInOslo } from '@/lib/utils/date';
 import {
   createSubscriptionAction,
@@ -91,6 +93,8 @@ import {
   updateOrderAddressAction,
   cancelOrderAction,
   updateOrderPickupDateAction,
+  approvePriceAction,
+  declinePriceAction,
   type CreateSubscriptionInput,
 } from './actions';
 
@@ -1538,5 +1542,101 @@ describe('updateOrderDeliveryAction', () => {
       success: false,
       error: 'Vi klarte ikke å lagre leveringsvalget. Prøv igjen.',
     });
+  });
+});
+
+describe('approvePriceAction / declinePriceAction', () => {
+  const DECLINE = { choice: 'other' as const, message: 'Vask bare to maskiner' };
+
+  /** A signed-in customer who owns order-1 in the given status. */
+  function withOrder(status: string) {
+    getUser.mockResolvedValue({ data: { user: { id: 'user-1' } } });
+    m(getCustomerByUserId).mockResolvedValue({ id: 'cust-1' });
+    m(getOrderWithDetailsByIdAndCustomerId).mockResolvedValue({ id: 'order-1', status });
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    m(approvePrice).mockResolvedValue({ success: true });
+    m(declinePrice).mockResolvedValue({ success: true });
+  });
+
+  it('approves through the service as the customer', async () => {
+    withOrder('awaiting_price_approval');
+
+    const result = await approvePriceAction('order-1');
+
+    expect(result).toEqual({ success: true });
+    expect(getOrderWithDetailsByIdAndCustomerId).toHaveBeenCalledWith('order-1', 'cust-1');
+    expect(approvePrice).toHaveBeenCalledWith('order-1', { role: 'customer', userId: 'user-1' });
+  });
+
+  it('declines through the service with the input, as the customer', async () => {
+    withOrder('awaiting_price_approval');
+
+    const result = await declinePriceAction('order-1', DECLINE);
+
+    expect(result).toEqual({ success: true });
+    expect(declinePrice).toHaveBeenCalledWith('order-1', DECLINE, { role: 'customer', userId: 'user-1' });
+  });
+
+  it('passes a refusal from the service through', async () => {
+    withOrder('awaiting_price_approval');
+    m(declinePrice).mockResolvedValue({ success: false, error: 'Skriv hva du ønsker' });
+
+    const result = await declinePriceAction('order-1', { choice: 'other', message: '' });
+
+    expect(result).toEqual({ success: false, error: 'Skriv hva du ønsker' });
+  });
+
+  it.each(['picked_up', 'ready_to_wash', 'price_declined', 'ready_for_delivery'])(
+    'refuses both while the order is %s',
+    async (status) => {
+      withOrder(status);
+
+      const approved = await approvePriceAction('order-1');
+      const declined = await declinePriceAction('order-1', DECLINE);
+
+      expect(approved).toEqual({ success: false, error: 'Prisen venter ikke lenger på svar. Last siden på nytt.' });
+      expect(declined).toEqual({ success: false, error: 'Prisen venter ikke lenger på svar. Last siden på nytt.' });
+      expect(approvePrice).not.toHaveBeenCalled();
+      expect(declinePrice).not.toHaveBeenCalled();
+    }
+  );
+
+  it("refuses another customer's order", async () => {
+    withOrder('awaiting_price_approval');
+    m(getOrderWithDetailsByIdAndCustomerId).mockResolvedValue(null);
+
+    const result = await approvePriceAction('order-1');
+
+    expect(result).toEqual({
+      success: false,
+      error: 'Vi fant ikke bestillingen. Last siden på nytt og prøv igjen.',
+    });
+    expect(approvePrice).not.toHaveBeenCalled();
+  });
+
+  it('refuses a signed-out visitor', async () => {
+    getUser.mockResolvedValue({ data: { user: null } });
+
+    const approved = await approvePriceAction('order-1');
+    const declined = await declinePriceAction('order-1', DECLINE);
+
+    expect(approved).toEqual({ success: false, error: 'Du er logget ut. Logg inn på nytt og prøv igjen.' });
+    expect(declined).toEqual({ success: false, error: 'Du er logget ut. Logg inn på nytt og prøv igjen.' });
+    expect(approvePrice).not.toHaveBeenCalled();
+    expect(declinePrice).not.toHaveBeenCalled();
+  });
+
+  it('answers with a plain error when the service throws', async () => {
+    withOrder('awaiting_price_approval');
+    m(approvePrice).mockRejectedValue(new Error('boom'));
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    const result = await approvePriceAction('order-1');
+
+    expect(result).toEqual({ success: false, error: 'Noe gikk galt. Prøv igjen.' });
+    consoleError.mockRestore();
   });
 });

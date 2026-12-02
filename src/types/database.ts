@@ -27,7 +27,11 @@ export type OrderStatus =
   | 'pending_assignment'
   | 'pickup_scheduled'
   | 'picked_up'
+  | 'awaiting_price_approval'
+  | 'price_declined'
+  | 'ready_to_wash'
   | 'in_cleaning'
+  | 'in_ironing'
   | 'ready_for_delivery'
   | 'out_for_delivery'
   | 'completed'
@@ -270,9 +274,16 @@ export interface Order {
   declined_by_cleaner_ids: string[] | null;
   assigned_at: string | null;
   picked_up_at: string | null;
+  // Stamped on entry to the status (latest entry wins)
+  awaiting_price_approval_at: string | null;
+  price_declined_at: string | null;
+  ready_to_wash_at: string | null;
   in_cleaning_at: string | null;
+  in_ironing_at: string | null;
   ready_for_delivery_at: string | null;
   out_for_delivery_at: string | null;
+  // The laundry is delivered back unwashed (the customer declined the price)
+  returned_unwashed: boolean;
   completed_at: string | null;
   cancelled_at: string | null;
   cancellation_reason: string | null;

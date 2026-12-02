@@ -2,25 +2,16 @@ import Link from 'next/link';
 import { Inbox } from 'lucide-react';
 import { getAllOrdersWithDetails } from '@/lib/database/orders';
 import { StatusBadge } from '@/components/dashboard/StatusBadge';
-import { getOrderStatusLabel, getOrderStatusVariant } from '@/lib/utils/order-status';
+import { ACTIVE_STATUSES, getOrderStatusLabel, getOrderStatusVariant } from '@/lib/utils/order-status';
 import { formatKr } from '@/lib/config/pricing';
 import type { OrderStatus } from '@/types/database';
 import { requireRole } from '@/lib/auth/require-role';
-
-const ACTIVE_STATUSES: OrderStatus[] = [
-  'pending_assignment',
-  'pickup_scheduled',
-  'picked_up',
-  'in_cleaning',
-  'ready_for_delivery',
-  'out_for_delivery',
-];
 
 const FILTERS: Record<
   string,
   { label: string; statuses?: OrderStatus[]; sort: 'upcoming' | 'newest' }
 > = {
-  aktive: { label: 'Aktive', statuses: ACTIVE_STATUSES, sort: 'upcoming' },
+  aktive: { label: 'Aktive', statuses: [...ACTIVE_STATUSES], sort: 'upcoming' },
   venter: { label: 'Venter tildeling', statuses: ['pending_assignment'], sort: 'upcoming' },
   fullfort: { label: 'Fullførte', statuses: ['completed'], sort: 'newest' },
   kansellert: { label: 'Kansellerte', statuses: ['cancelled'], sort: 'newest' },

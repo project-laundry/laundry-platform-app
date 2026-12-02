@@ -65,7 +65,7 @@ export function deliveryCleanerText(value: unknown): string {
     : 'Kunden har ikke valgt hva som skal skje hvis ingen er hjemme. Ring kunden før du setter tøyet igjen.';
 }
 
-/** The sentence about the choice in the «Prisen er satt» e-mail. */
+/** The sentence about the choice in the «Tøyet ditt er ferdig vasket» e-mail. */
 export function deliveryEmailSentence(value: DeliveryIfAbsent): string {
   return EMAIL_SENTENCES[value];
 }

@@ -129,10 +129,22 @@ export default function SalgsvilkarPage() {
                 </Link>{" "}
                 og i bestillingsflyten. Alle priser er oppgitt i norske kroner.
               </p>
+              <p className="leading-relaxed text-dark-gray mb-4">
+                Prisen du ser når du bestiller, er et estimat basert på det du
+                selv oppgir. Etter henting teller renseren opp vasken, og du
+                får den endelige prisen på e-post før vasken starter.
+              </p>
+              <p className="leading-relaxed text-dark-gray mb-4">
+                Er den endelige prisen høyere enn estimatet ditt, starter ikke
+                vasken før du har godkjent prisen i bestillingen din. Du får en
+                påminnelse på e-post hver dag til du har svart. Er prisen lik
+                eller lavere enn estimatet, trenger du ikke gjøre noe.
+              </p>
               <p className="leading-relaxed text-dark-gray">
-                NooraCare bruker fleksibel prising: estimat vises ved
-                bestilling, men endelig pris fastsettes av renseren etter
-                henting basert på faktisk mengde vask.
+                Godkjenner du ikke prisen, kan du velge å få tøyet levert
+                tilbake uvasket. Da betaler du ingenting. Du kan også skrive
+                hva du ønsker i stedet. Renseren teller da opp på nytt, eller
+                leverer tøyet tilbake uvasket uten kostnad for deg.
               </p>
             </section>
 

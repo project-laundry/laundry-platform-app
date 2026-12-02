@@ -11,6 +11,9 @@ vi.mock('@/lib/email/send', () => ({
 vi.mock('@/lib/email/customer-emails', () => ({
   buildOrderConfirmationEmail: vi.fn(() => ({ subject: 'Bekreftet', text: 'tekst', html: '<p>html</p>' })),
   buildPriceReceiptEmail: vi.fn(() => ({ subject: 'Pris', text: 'tekst', html: '<p>html</p>' })),
+  buildWashCountedEmail: vi.fn(() => ({ subject: 'Talt opp', text: 'tekst', html: '<p>html</p>' })),
+  buildPriceApprovalEmail: vi.fn(() => ({ subject: 'Godkjenn', text: 'tekst', html: '<p>html</p>' })),
+  buildReturnedUnwashedEmail: vi.fn(() => ({ subject: 'Uvasket', text: 'tekst', html: '<p>html</p>' })),
   buildOrderDeliveredEmail: vi.fn(() => ({ subject: 'Levert', text: 'tekst', html: '<p>html</p>' })),
   buildEvaluationRequestEmail: vi.fn(() => ({ subject: 'Evaluering', text: 'tekst', html: '<p>html</p>' })),
   buildOrderPickedUpEmail: vi.fn(() => ({ subject: 'Hentet', text: 'tekst', html: '<p>html</p>' })),
@@ -25,8 +28,8 @@ import { getActiveOrdersBySubscriptionId, getOrderForCustomerEmail } from '@/lib
 import { needsFullEvaluation } from '@/lib/database/evaluations';
 import { getPaymentById, getPaymentsByOrderId } from '@/lib/database/payments';
 import { sendEmail } from '@/lib/email/send';
-import { buildCleanerConfirmedEmail, buildOrderCancelledEmail, buildPickupRescheduledEmail, buildOrderConfirmationEmail, buildOrderDeliveredEmail, buildEvaluationRequestEmail, buildOrderPickedUpEmail, buildPaymentFailedEmail, buildPickupReminderEmail, buildPriceReceiptEmail } from '@/lib/email/customer-emails';
-import { sendCleanerConfirmedEmail, sendOrderCancelledEmail, sendPickupRescheduledEmail, sendOrderConfirmationEmail, sendOrderDeliveredEmail, sendEvaluationRequestEmail, sendOrderPickedUpEmail, sendPaymentFailedEmail, sendPickupReminderEmail, sendPriceReceiptEmail } from './customer-emails';
+import { buildCleanerConfirmedEmail, buildOrderCancelledEmail, buildPickupRescheduledEmail, buildOrderConfirmationEmail, buildOrderDeliveredEmail, buildEvaluationRequestEmail, buildOrderPickedUpEmail, buildPaymentFailedEmail, buildPickupReminderEmail, buildPriceReceiptEmail, buildWashCountedEmail, buildPriceApprovalEmail, buildReturnedUnwashedEmail } from '@/lib/email/customer-emails';
+import { sendCleanerConfirmedEmail, sendOrderCancelledEmail, sendPickupRescheduledEmail, sendOrderConfirmationEmail, sendOrderDeliveredEmail, sendEvaluationRequestEmail, sendOrderPickedUpEmail, sendPaymentFailedEmail, sendPickupReminderEmail, sendPriceReceiptEmail, sendWashCountedEmail, sendPriceApprovalRequestEmail, sendPriceApprovalReminderEmail, sendReturnedUnwashedEmail } from './customer-emails';
 import type { OrderForCustomerEmail } from '@/lib/database/orders';
 
 const m = (fn: unknown) => fn as Mock;
@@ -128,6 +131,179 @@ describe('sendPriceReceiptEmail', () => {
     m(sendEmail).mockRejectedValue(new Error('boom'));
 
     await expect(sendPriceReceiptEmail('ord-1', null)).resolves.toBeUndefined();
+  });
+});
+
+describe('sendWashCountedEmail', () => {
+  it('builds and sends the count e-mail keyed on the wash_counted event', async () => {
+    await sendWashCountedEmail('ord-1', 'ev-1');
+
+    expect(getOrderForCustomerEmail).toHaveBeenCalledWith('ord-1');
+    expect(buildWashCountedEmail).toHaveBeenCalledWith(ORDER, { appUrl: 'https://nooracare.no' });
+    expect(sendEmail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: ['kari@example.com'],
+        subject: 'Talt opp',
+        idempotencyKey: 'wash-counted/ev-1',
+      })
+    );
+  });
+
+  it('falls back to the order id when the event could not be stored', async () => {
+    await sendWashCountedEmail('ord-1', null);
+
+    expect(sendEmail).toHaveBeenCalledWith(
+      expect.objectContaining({ idempotencyKey: 'wash-counted/order-ord-1' })
+    );
+  });
+
+  it('is always sent, also when the customer has turned every optional e-mail off', async () => {
+    m(getOrderForCustomerEmail).mockResolvedValue({
+      ...ORDER,
+      customer: {
+        ...ORDER.customer,
+        email_preferences: {
+          cleaner_confirmed: false,
+          pickup_reminder: false,
+          picked_up: false,
+          delivered: false,
+          evaluation: false,
+        },
+      },
+    });
+
+    await sendWashCountedEmail('ord-1', 'ev-1');
+
+    expect(sendEmail).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends nothing when the order is not found', async () => {
+    m(getOrderForCustomerEmail).mockResolvedValue(null);
+
+    await sendWashCountedEmail('ord-x', 'ev-1');
+
+    expect(sendEmail).not.toHaveBeenCalled();
+  });
+
+  it('never throws when the database helper rejects or the send is rejected', async () => {
+    m(getOrderForCustomerEmail).mockRejectedValue(new Error('db down'));
+    await expect(sendWashCountedEmail('ord-1', 'ev-1')).resolves.toBeUndefined();
+
+    m(getOrderForCustomerEmail).mockResolvedValue(ORDER);
+    m(sendEmail).mockResolvedValue({ ok: false, error: 'Resend responded 500' });
+    await expect(sendWashCountedEmail('ord-1', 'ev-1')).resolves.toBeUndefined();
+  });
+});
+
+describe('sendPriceApprovalRequestEmail', () => {
+  it('builds the request and keys it on the wash_counted event', async () => {
+    await sendPriceApprovalRequestEmail('ord-1', 'ev-1');
+
+    expect(getOrderForCustomerEmail).toHaveBeenCalledWith('ord-1');
+    expect(buildPriceApprovalEmail).toHaveBeenCalledWith(ORDER, { appUrl: 'https://nooracare.no' }, 'request');
+    expect(sendEmail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: ['kari@example.com'],
+        subject: 'Godkjenn',
+        idempotencyKey: 'price-approval/ev-1',
+      })
+    );
+  });
+
+  it('falls back to the order id when the event could not be stored', async () => {
+    await sendPriceApprovalRequestEmail('ord-1', null);
+
+    expect(sendEmail).toHaveBeenCalledWith(
+      expect.objectContaining({ idempotencyKey: 'price-approval/order-ord-1' })
+    );
+  });
+
+  it('is always sent, also when the customer has turned every optional e-mail off', async () => {
+    m(getOrderForCustomerEmail).mockResolvedValue({
+      ...ORDER,
+      customer: {
+        ...ORDER.customer,
+        email_preferences: {
+          cleaner_confirmed: false,
+          pickup_reminder: false,
+          picked_up: false,
+          delivered: false,
+          evaluation: false,
+        },
+      },
+    });
+
+    await sendPriceApprovalRequestEmail('ord-1', 'ev-1');
+
+    expect(sendEmail).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends nothing when the order is not found, and never throws', async () => {
+    m(getOrderForCustomerEmail).mockResolvedValue(null);
+    await sendPriceApprovalRequestEmail('ord-x', 'ev-1');
+    expect(sendEmail).not.toHaveBeenCalled();
+
+    m(getOrderForCustomerEmail).mockRejectedValue(new Error('db down'));
+    await expect(sendPriceApprovalRequestEmail('ord-1', 'ev-1')).resolves.toBeUndefined();
+  });
+});
+
+describe('sendPriceApprovalReminderEmail', () => {
+  const WAITING_ORDER = ORDER as unknown as OrderForCustomerEmail;
+
+  it('sends the reminder keyed on the order and the day, and reports true', async () => {
+    await expect(sendPriceApprovalReminderEmail(WAITING_ORDER, '2026-12-02')).resolves.toBe(true);
+
+    expect(getOrderForCustomerEmail).not.toHaveBeenCalled();
+    expect(buildPriceApprovalEmail).toHaveBeenCalledWith(
+      WAITING_ORDER,
+      { appUrl: 'https://nooracare.no' },
+      'reminder'
+    );
+    expect(sendEmail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: ['kari@example.com'],
+        subject: 'Godkjenn',
+        idempotencyKey: 'price-approval-reminder/ord-1/2026-12-02',
+      })
+    );
+  });
+
+  it('reports false when Resend rejects the send', async () => {
+    m(sendEmail).mockResolvedValue({ ok: false, error: 'Resend responded 429' });
+
+    await expect(sendPriceApprovalReminderEmail(WAITING_ORDER, '2026-12-02')).resolves.toBe(false);
+  });
+
+  it('reports false and sends nothing when NEXT_PUBLIC_APP_URL is missing', async () => {
+    vi.stubEnv('NEXT_PUBLIC_APP_URL', '');
+
+    await expect(sendPriceApprovalReminderEmail(WAITING_ORDER, '2026-12-02')).resolves.toBe(false);
+    expect(sendEmail).not.toHaveBeenCalled();
+  });
+});
+
+describe('sendReturnedUnwashedEmail', () => {
+  it('builds and sends the e-mail keyed on the order', async () => {
+    await sendReturnedUnwashedEmail('ord-1');
+
+    expect(buildReturnedUnwashedEmail).toHaveBeenCalledWith(ORDER, { appUrl: 'https://nooracare.no' });
+    expect(sendEmail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: ['kari@example.com'],
+        subject: 'Uvasket',
+        idempotencyKey: 'returned-unwashed/ord-1',
+      })
+    );
+  });
+
+  it('sends nothing when the order is not found, and never throws', async () => {
+    m(getOrderForCustomerEmail).mockResolvedValue(null);
+    await sendReturnedUnwashedEmail('ord-x');
+    expect(sendEmail).not.toHaveBeenCalled();
+
+    m(getOrderForCustomerEmail).mockRejectedValue(new Error('db down'));
+    await expect(sendReturnedUnwashedEmail('ord-1')).resolves.toBeUndefined();
   });
 });
 

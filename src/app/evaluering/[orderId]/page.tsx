@@ -25,7 +25,8 @@ export default async function EvaluationPage({
   const initialSatisfaction = prefilledSatisfaction((await searchParams).satisfaction);
 
   const order = await getOrderForEvaluation(orderId);
-  if (!order || order.status !== 'completed') {
+  // Laundry delivered back unwashed was never washed: nothing to evaluate.
+  if (!order || order.status !== 'completed' || order.returned_unwashed) {
     notFound();
   }
 

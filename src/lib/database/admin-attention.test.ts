@@ -4,7 +4,13 @@ import type { Mock } from 'vitest';
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn() }));
 
 import { createAdminClient } from '@/lib/supabase/admin';
-import { getAdminAttention, paymentIssueLabel, unchargedOrderLabel } from './admin-attention';
+import {
+  PRE_WASH_STUCK_HOURS,
+  UNCHARGED_ORDER_LABEL,
+  getAdminAttention,
+  paymentIssueLabel,
+} from './admin-attention';
+import { ACTIVE_STATUSES, PRE_WASH_STATUSES } from '@/lib/utils/order-status';
 
 const m = (fn: unknown) => fn as Mock;
 
@@ -14,11 +20,11 @@ vi.spyOn(console, 'error').mockImplementation(() => {});
 const NOW = new Date('2026-10-17T11:00:00.000Z');
 
 /**
- * All ten queries share one chain mock; `.limit()` is the awaited terminal
+ * All eleven queries share one chain mock; `.limit()` is the awaited terminal
  * call and pops the next result. Order (see getAdminAttention):
  * 1 pickups today, 2 deliveries today, 3 overdue pickups, 4 ready too long,
  * 5 pending assignment, 6 payments, 7 subscriptions, 8 payment agreements,
- * 9 cancelled payments, 10 uncharged orders.
+ * 9 cancelled payments, 10 uncharged orders, 11 pre-wash stuck. A queue shorter than eleven is topped up with empty results.
  */
 const limit = vi.fn();
 const chain: Record<string, unknown> = { limit };
@@ -32,6 +38,7 @@ const failed = { data: null, error: { message: 'boom' } };
 
 function queue(results: { data: unknown; error: unknown }[]) {
   limit.mockReset();
+  limit.mockResolvedValue(empty);
   for (const result of results) limit.mockResolvedValueOnce(result);
 }
 
@@ -43,6 +50,7 @@ const order = (overrides: Record<string, unknown> = {}) => ({
   delivery_date: '2026-10-17',
   city: 'Oslo',
   created_at: '2026-10-10T08:00:00.000Z',
+  picked_up_at: null,
   ready_for_delivery_at: null,
   customer: { user: { full_name: 'Kari Nordmann' } },
   cleaner: null,
@@ -75,20 +83,17 @@ describe('getAdminAttention', () => {
     // activation grace (15 min) on subscriptions and agreements
     expect(chain.lt).toHaveBeenCalledWith('started_at', '2026-10-17T10:45:00.000Z');
     expect(chain.lt).toHaveBeenCalledWith('activated_at', '2026-10-17T10:45:00.000Z');
-    expect(chain.in).toHaveBeenCalledWith('orders.status', [
-      'pending_assignment',
-      'pickup_scheduled',
-      'picked_up',
-      'in_cleaning',
-      'ready_for_delivery',
-      'out_for_delivery',
-    ]);
+    expect(chain.in).toHaveBeenCalledWith('orders.status', ACTIVE_STATUSES);
     // cancelled charges, and priced orders with no payment row
     expect(chain.eq).toHaveBeenCalledWith('status', 'cancelled');
     expect(chain.in).toHaveBeenCalledWith('status', ['ready_for_delivery', 'out_for_delivery', 'completed']);
     expect(chain.gt).toHaveBeenCalledWith('total_cost_ore', 0);
     expect(chain.is).toHaveBeenCalledWith('payments', null);
-    expect(from).toHaveBeenCalledTimes(10);
+    // picked up more than 24 hours ago, wash not started
+    expect(PRE_WASH_STUCK_HOURS).toBe(24);
+    expect(chain.in).toHaveBeenCalledWith('status', PRE_WASH_STATUSES);
+    expect(chain.lt).toHaveBeenCalledWith('picked_up_at', '2026-10-16T11:00:00.000Z');
+    expect(from).toHaveBeenCalledTimes(11);
   });
 
   it('returns the rows of each list', async () => {
@@ -99,6 +104,17 @@ describe('getAdminAttention', () => {
 
     expect(result.overduePickups).toEqual([overdue]);
     expect(result.pickupsToday).toEqual([]);
+  });
+
+  it('lists picked-up orders whose wash has not started, and reports a failed query as null', async () => {
+    const stuck = order({ status: 'picked_up', picked_up_at: '2026-10-15T09:00:00.000Z' });
+    queue([empty, empty, empty, empty, empty, empty, empty, empty, empty, empty, { data: [stuck], error: null }]);
+
+    expect((await getAdminAttention(NOW)).preWashStuck).toEqual([stuck]);
+
+    queue([empty, empty, empty, empty, empty, empty, empty, empty, empty, empty, failed]);
+
+    expect((await getAdminAttention(NOW)).preWashStuck).toBeNull();
   });
 
   it('keeps only subscriptions and agreements with no (active) order', async () => {
@@ -240,61 +256,35 @@ describe('getAdminAttention', () => {
     ]);
   });
 
-  it('lists priced orders that have no payment row and marks the ones held by the price guard', async () => {
-    const estimate = (estimatedTotalOre: number) => ({
-      bags: 1,
-      bedding_sets: 0,
-      iron_everyday_items: 0,
-      iron_formal_items: 0,
-      iron_bedding: false,
-      estimated_total_ore: estimatedTotalOre,
-    });
+  it('lists priced orders that have no payment row', async () => {
     const row = (overrides: Record<string, unknown>) => ({
       id: 'ord-5',
-      order_number: 'HELD01',
+      order_number: 'NOROW1',
       status: 'ready_for_delivery',
       total_cost_ore: 59800,
-      promo: null,
-      customer_estimate: estimate(20000), // 598 kr is more than 2 × 200 kr → held
       ready_for_delivery_at: '2026-10-17T09:00:00.000Z',
       created_at: '2026-10-10T08:00:00.000Z',
       customer: { user: { full_name: 'Kari Nordmann' } },
       payments: [],
       ...overrides,
     });
-    const held = row({});
-    // Price within 2 × the estimate: no payment row for another reason.
-    const neverCharged = row({ id: 'ord-6', order_number: 'NOROW1', customer_estimate: estimate(50000) });
+    const neverCharged = row({});
     // Would only come back if the embedded `payments is null` filter were ignored.
     const charged = row({ id: 'ord-7', order_number: 'PAID01', payments: [{ id: 'pay-1' }] });
-    queue([
-      empty,
-      empty,
-      empty,
-      empty,
-      empty,
-      empty,
-      empty,
-      empty,
-      empty,
-      { data: [held, neverCharged, charged], error: null },
-    ]);
+    queue([empty, empty, empty, empty, empty, empty, empty, empty, empty, { data: [neverCharged, charged], error: null }]);
 
     const result = await getAdminAttention(NOW);
 
-    const expected = (id: string, orderNumber: string, chargeHeld: boolean) => ({
-      id,
-      order_number: orderNumber,
-      status: 'ready_for_delivery',
-      total_cost_ore: 59800,
-      ready_for_delivery_at: '2026-10-17T09:00:00.000Z',
-      created_at: '2026-10-10T08:00:00.000Z',
-      customer: { user: { full_name: 'Kari Nordmann' } },
-      charge_held: chargeHeld,
-    });
     expect(result.ordersNotCharged).toEqual([
-      expected('ord-5', 'HELD01', true),
-      expected('ord-6', 'NOROW1', false),
+      {
+        id: 'ord-5',
+        order_number: 'NOROW1',
+        status: 'ready_for_delivery',
+        total_cost_ore: 59800,
+        ready_for_delivery_at: '2026-10-17T09:00:00.000Z',
+        created_at: '2026-10-10T08:00:00.000Z',
+        customer: { user: { full_name: 'Kari Nordmann' } },
+      },
     ]);
   });
 });
@@ -315,11 +305,8 @@ describe('paymentIssueLabel', () => {
     ).toBe('Kansellert hos Vipps – ordren er ikke betalt');
   });
 
-  it('labels an uncharged order as held by the price guard, or as simply not charged', () => {
-    expect(unchargedOrderLabel({ charge_held: true })).toBe(
-      'Holdt tilbake: pris over 2 ganger estimatet – godkjenn med «Belast på nytt»'
-    );
-    expect(unchargedOrderLabel({ charge_held: false })).toBe('Ikke belastet – trykk «Belast på nytt»');
+  it('labels an uncharged order', () => {
+    expect(UNCHARGED_ORDER_LABEL).toBe('Ikke belastet – trykk «Belast på nytt»');
   });
 
   it('distinguishes orphan pending from stale pending', () => {

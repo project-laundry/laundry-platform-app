@@ -4,6 +4,10 @@ import type { PostgrestError } from '@supabase/supabase-js';
 import { createAdminClient } from '@/lib/supabase/admin';
 import type { Cleaner, CleanerVerificationStatus, User, Weekday } from '@/types/database';
 import { getWeekdayFromDate, isWeekdayInSchedule } from '@/lib/utils/date';
+import { ACTIVE_STATUSES } from '@/lib/utils/order-status';
+
+/** Every non-terminal status an order with a cleaner can have. */
+const ASSIGNED_ACTIVE_STATUSES = ACTIVE_STATUSES.filter((status) => status !== 'pending_assignment');
 
 /**
  * Select cleaner with least workload from a list of candidates
@@ -23,7 +27,7 @@ export async function selectCleanerWithLeastWorkload(cleaners: Cleaner[]): Promi
     .from('orders')
     .select('cleaner_id')
     .in('cleaner_id', cleanerIds)
-    .in('status', ['pickup_scheduled', 'picked_up', 'in_cleaning', 'ready_for_delivery', 'out_for_delivery']);
+    .in('status', ASSIGNED_ACTIVE_STATUSES);
 
   if (ordersError) {
     // If we can't get order counts, fall back to random selection

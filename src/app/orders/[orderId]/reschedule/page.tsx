@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { CalendarDays, ChevronLeft, Clock } from 'lucide-react';
 import { getViewer, getViewerCustomer } from '@/lib/auth/view-as';
 import { getOrderWithDetailsByIdAndCustomerId } from '@/lib/database/orders';
+import { PRE_PICKUP_STATUSES } from '@/lib/utils/order-status';
 import { getAvailableWeekdaysForCity } from '@/lib/database/cleaners';
 import { COMPANY } from '@/lib/config/company';
 import { RESCHEDULE_CLOSED_TEXT, canReschedulePickupSelf } from '@/lib/config/order-timing';
@@ -37,8 +38,7 @@ export default async function RescheduleOrderPage({ params }: ReschedulePageProp
   }
 
   // Only allow rescheduling for editable statuses
-  const editableStatuses = ['pending_assignment', 'pickup_scheduled'];
-  if (!editableStatuses.includes(order.status)) {
+  if (!PRE_PICKUP_STATUSES.includes(order.status)) {
     redirect(`/orders/details/${orderId}`);
   }
 

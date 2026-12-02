@@ -41,7 +41,11 @@ describe('selectCleanerWithLeastWorkload', () => {
     expect(statusIn).toHaveBeenCalledWith('status', [
       'pickup_scheduled',
       'picked_up',
+      'awaiting_price_approval',
+      'price_declined',
+      'ready_to_wash',
       'in_cleaning',
+      'in_ironing',
       'ready_for_delivery',
       'out_for_delivery',
     ]);

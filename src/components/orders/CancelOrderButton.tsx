@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import type { OrderStatus } from '@/types/database';
+import { PRE_PICKUP_STATUSES } from '@/lib/utils/order-status';
 import { XCircle, Clock } from 'lucide-react';
 import { COMPANY } from '@/lib/config/company';
 import {
@@ -20,8 +21,7 @@ export function CancelOrderButton({
   scheduledDate,
 }: CancelOrderButtonProps) {
   // Only show button for cancellable statuses
-  const cancellableStatuses: OrderStatus[] = ['pending_assignment', 'pickup_scheduled'];
-  if (!cancellableStatuses.includes(orderStatus)) {
+  if (!PRE_PICKUP_STATUSES.includes(orderStatus)) {
     return null;
   }
 

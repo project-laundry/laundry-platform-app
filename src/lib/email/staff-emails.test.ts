@@ -7,6 +7,8 @@ import {
   buildCleanerNewOrderEmail,
   buildCleanerOrderMovedEmail,
   buildCleanerPickupRescheduledEmail,
+  buildCleanerPriceApprovedEmail,
+  buildCleanerPriceDeclinedEmail,
 } from './staff-emails';
 
 const OPTIONS = { appUrl: 'https://nooracare.no/' };
@@ -52,9 +54,14 @@ const ORDER: OrderForStaffEmail = {
   declined_by_cleaner_ids: null,
   assigned_at: '2026-10-20T10:00:00.000Z',
   picked_up_at: null,
+  awaiting_price_approval_at: null,
+  price_declined_at: null,
+  ready_to_wash_at: null,
   in_cleaning_at: null,
+  in_ironing_at: null,
   ready_for_delivery_at: null,
   out_for_delivery_at: null,
+  returned_unwashed: false,
   completed_at: null,
   cancelled_at: null,
   cancellation_reason: null,
@@ -279,5 +286,63 @@ describe('buildAdminNewCleanerEmail', () => {
 
     expect(text).toContain('Type: Registrert virksomhet');
     expect(text).toContain('Navn: ikke oppgitt');
+  });
+});
+
+/** The same order counted to 2 washes: the customer pays 720,30 kr, the cleaner gets 504,21 kr. */
+const COUNTED_ORDER: OrderForStaffEmail = {
+  ...ORDER,
+  status: 'ready_to_wash',
+  wash_loads: 2,
+  total_cost_ore: 72030,
+  cleaner_payout_ore: 50421,
+};
+
+describe('buildCleanerPriceApprovedEmail', () => {
+  it('tells the cleaner to start the wash, with the count, the price and the payout', () => {
+    const { subject, text, html } = buildCleanerPriceApprovedEmail(COUNTED_ORDER, 'customer', OPTIONS);
+
+    expect(subject).toBe('Prisen er godkjent – ordre #ABC123');
+    expect(text).toContain('Hei Ola!');
+    expect(text).toContain('Kunden har godkjent prisen for ordre #ABC123. Du kan starte vasken.');
+    expect(text).toContain('Antall vask: 2\nKunden betaler: 720,30 kr\nDu får: 504,21 kr');
+    expect(text).toContain('Åpne oppdraget: https://nooracare.no/dashboard/cleaner/ord-1');
+    expect(html).toContain('Prisen er godkjent');
+  });
+
+  it('says so when NooraCare approved on the customer’s behalf', () => {
+    const { text } = buildCleanerPriceApprovedEmail(COUNTED_ORDER, 'admin', OPTIONS);
+
+    expect(text).toContain('NooraCare har godkjent prisen for ordre #ABC123 på vegne av kunden.');
+  });
+});
+
+describe('buildCleanerPriceDeclinedEmail', () => {
+  it('«return»: do not wash, deliver back, no payout', () => {
+    const { subject, text } = buildCleanerPriceDeclinedEmail(
+      COUNTED_ORDER,
+      { choice: 'return', message: null },
+      OPTIONS
+    );
+
+    expect(subject).toBe('Kunden avslo prisen – lever tøyet tilbake uvasket (ordre #ABC123)');
+    expect(text).toContain('vil ha tøyet levert tilbake uvasket');
+    expect(text).toContain('Ikke vask tøyet.');
+    expect(text).toContain('du får ingen utbetaling for dette oppdraget');
+    expect(text).toContain('Åpne oppdraget: https://nooracare.no/dashboard/cleaner/ord-1');
+  });
+
+  it("«other»: quotes the customer's text and names the two exits", () => {
+    const { subject, text } = buildCleanerPriceDeclinedEmail(
+      COUNTED_ORDER,
+      { choice: 'other', message: ' Vask bare to maskiner ' },
+      OPTIONS
+    );
+
+    expect(subject).toBe('Kunden avslo prisen – ordre #ABC123');
+    expect(text).toContain('Ikke start vasken.');
+    expect(text).toContain('Kunden skriver: «Vask bare to maskiner»');
+    expect(text).toContain('tell opp vasken på nytt, eller lever tøyet tilbake uvasket');
+    expect(text).toContain('Åpne oppdraget: https://nooracare.no/dashboard/cleaner/ord-1');
   });
 });

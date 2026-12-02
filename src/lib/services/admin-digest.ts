@@ -11,7 +11,8 @@ import {
   type AttentionSubscription,
   type AttentionAgreement,
   READY_TOO_LONG_DAYS,
-  unchargedOrderLabel,
+  PRE_WASH_STUCK_HOURS,
+  UNCHARGED_ORDER_LABEL,
 } from '@/lib/database/admin-attention';
 import { formatKr } from '@/lib/config/pricing';
 import { daysBetweenISODates } from '@/lib/utils/date';
@@ -69,7 +70,7 @@ export function buildAdminDigest(
     }`;
 
   const unchargedOrderLine = (order: AttentionUnchargedOrder): string =>
-    `- ${formatKr(order.total_cost_ore)} ${order.customer.user.full_name} · #${order.order_number} · ${unchargedOrderLabel(order)}\n  ${base}/admin/orders/${order.id}`;
+    `- ${formatKr(order.total_cost_ore)} ${order.customer.user.full_name} · #${order.order_number} · ${UNCHARGED_ORDER_LABEL}\n  ${base}/admin/orders/${order.id}`;
 
   const subscriptionLine = (subscription: AttentionSubscription): string =>
     `- ${subscription.customer.user.full_name} · abonnement ${getSubscriptionFrequencyLabel(
@@ -91,6 +92,12 @@ export function buildAdminDigest(
   const readyTooLong = mapLines(attention.readyTooLong, (o) =>
     orderLine(o, `klar siden ${formatAgeLabel(o.ready_for_delivery_at ?? o.created_at, now)}`)
   );
+  const preWashStuck = mapLines(attention.preWashStuck, (o) =>
+    orderLine(
+      o,
+      `${getOrderStatusLabel(o.status)} · hentet for ${formatAgeLabel(o.picked_up_at ?? o.created_at, now)} siden`
+    )
+  );
   const pendingAssignment = mapLines(attention.pendingAssignment, (o) =>
     orderLine(o, `henting ${o.scheduled_date} · ventet ${formatAgeLabel(o.created_at, now)}`)
   );
@@ -108,7 +115,7 @@ export function buildAdminDigest(
           ...attention.agreementsWithoutOrder.map(agreementLine),
         ];
 
-  const problemLists = [overduePickups, readyTooLong, pendingAssignment, payments, notGenerated];
+  const problemLists = [overduePickups, readyTooLong, preWashStuck, pendingAssignment, payments, notGenerated];
   const problems = problemLists.reduce((sum, list) => sum + (list === null ? 0 : list.length), 0);
   const failedQueries = [pickupsToday, deliveriesToday, ...problemLists].filter(
     (list) => list === null
@@ -130,6 +137,8 @@ export function buildAdminDigest(
     section('FORSINKET – ikke hentet', overduePickups, 'Ingen.'),
     '',
     section(`KLAR FOR LEVERING I OVER ${READY_TOO_LONG_DAYS} DAGER`, readyTooLong, 'Ingen.'),
+    '',
+    section(`HENTET, IKKE STARTET VASK (OVER ${PRE_WASH_STUCK_HOURS} TIMER)`, preWashStuck, 'Ingen.'),
     '',
     section('VENTER PÅ TILDELING', pendingAssignment, 'Ingen.'),
     '',

@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import type { OrderStatus } from '@/types/database';
+import { PRE_PICKUP_STATUSES } from '@/lib/utils/order-status';
 import { Calendar, ArrowRight } from 'lucide-react';
 import { canReschedulePickupSelf } from '@/lib/config/order-timing';
 
@@ -15,8 +16,7 @@ export function RescheduleButton({
   scheduledDate,
 }: RescheduleButtonProps) {
   // Only show button for editable statuses
-  const editableStatuses: OrderStatus[] = ['pending_assignment', 'pickup_scheduled'];
-  if (!editableStatuses.includes(orderStatus)) {
+  if (!PRE_PICKUP_STATUSES.includes(orderStatus)) {
     return null;
   }
 

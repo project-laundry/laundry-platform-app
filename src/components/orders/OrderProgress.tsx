@@ -1,8 +1,8 @@
 import { Clock } from 'lucide-react';
 import {
   CUSTOMER_PROGRESS_STEPS,
+  customerProgressStatus,
   getOrderStatusLabel,
-  getOrderStatusStep,
 } from '@/lib/utils/order-status';
 import type { OrderStatus } from '@/types/database';
 
@@ -14,19 +14,21 @@ export function OrderProgress({
   status: OrderStatus;
   currentTimestamp: string | null;
 }) {
-  const currentStep = getOrderStatusStep(status);
-  if (currentStep < 0) {
+  // The segment the status belongs to (several statuses share one segment).
+  const segment = customerProgressStatus(status);
+  if (segment === null) {
     return null;
   }
+  const currentStep = CUSTOMER_PROGRESS_STEPS.indexOf(segment);
 
   return (
     <div>
       <div className="flex gap-1.5">
-        {CUSTOMER_PROGRESS_STEPS.map((step) => (
+        {CUSTOMER_PROGRESS_STEPS.map((step, index) => (
           <span
             key={step}
             className={`h-1.5 flex-1 rounded-full ${
-              getOrderStatusStep(step) <= currentStep ? 'bg-sea-green' : 'bg-cream-dark'
+              index <= currentStep ? 'bg-sea-green' : 'bg-cream-dark'
             }`}
           />
         ))}
