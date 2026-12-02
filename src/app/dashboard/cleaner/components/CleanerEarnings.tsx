@@ -202,7 +202,7 @@ export function CleanerEarnings({ orders, today }: CleanerEarningsProps) {
                               Kansellert
                             </span>
                           ) : (
-                            `${order.wash_loads} vask`
+                            order.returned_unwashed ? 'Levert uvasket' : `${order.wash_loads} vask`
                           )}
                         </span>
                         <span className="block truncate text-sm text-medium-gray">

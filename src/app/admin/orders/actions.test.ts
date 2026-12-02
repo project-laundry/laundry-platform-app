@@ -14,6 +14,7 @@ vi.mock('@/lib/database/orders', () => ({
 vi.mock('@/lib/services/complete-order', () => ({ completeDeliveredOrder: vi.fn() }));
 vi.mock('@/lib/services/ready-order', () => ({ markOrderReadyAndCharge: vi.fn() }));
 vi.mock('@/lib/services/wash-flow', () => ({ submitWashCount: vi.fn(), startWash: vi.fn() }));
+vi.mock('@/lib/services/price-approval', () => ({ approvePrice: vi.fn(), returnOrderUnwashed: vi.fn() }));
 vi.mock('@/lib/database/order-events', () => ({ addOrderEvent: vi.fn() }));
 vi.mock('@/lib/services/customer-emails', () => ({
   sendCleanerConfirmedEmail: vi.fn(),
@@ -50,6 +51,7 @@ import {
 import { completeDeliveredOrder } from '@/lib/services/complete-order';
 import { markOrderReadyAndCharge } from '@/lib/services/ready-order';
 import { startWash, submitWashCount } from '@/lib/services/wash-flow';
+import { approvePrice, returnOrderUnwashed } from '@/lib/services/price-approval';
 import { addOrderEvent } from '@/lib/database/order-events';
 import {
   sendCleanerConfirmedEmail,
@@ -78,6 +80,8 @@ import {
   adminMarkPickedUpAction,
   adminSubmitWashCountAction,
   adminStartWashAction,
+  adminApprovePriceAction,
+  adminReturnUnwashedAction,
   adminMarkDeliveredAction,
   retryChargeAction,
   cancelOrderAdminAction,
@@ -562,6 +566,97 @@ describe('adminStartWashAction', () => {
   });
 });
 
+describe('adminApprovePriceAction', () => {
+  beforeEach(() => {
+    m(approvePrice).mockResolvedValue({ success: true });
+  });
+
+  it('rejects non-admins', async () => {
+    m(assertRole).mockResolvedValue({ auth: null, error: 'Ingen tilgang' });
+
+    const result = await adminApprovePriceAction('ord-1');
+
+    expect(result).toEqual({ success: false, error: 'Ingen tilgang' });
+    expect(approvePrice).not.toHaveBeenCalled();
+  });
+
+  it('approves through the shared service as the admin and revalidates', async () => {
+    const result = await adminApprovePriceAction('ord-1');
+
+    expect(result).toEqual({ success: true });
+    expect(approvePrice).toHaveBeenCalledWith('ord-1', { role: 'admin', userId: 'admin-1' });
+    expect(revalidatePath).toHaveBeenCalledWith('/admin/orders');
+    expect(revalidatePath).toHaveBeenCalledWith('/admin/orders/ord-1');
+  });
+
+  it('passes a refusal through without revalidating', async () => {
+    m(approvePrice).mockResolvedValue({
+      success: false,
+      error: 'Prisen venter ikke lenger på svar — last siden på nytt',
+    });
+
+    const result = await adminApprovePriceAction('ord-1');
+
+    expect(result).toEqual({
+      success: false,
+      error: 'Prisen venter ikke lenger på svar — last siden på nytt',
+    });
+    expect(revalidatePath).not.toHaveBeenCalled();
+  });
+});
+
+describe('adminReturnUnwashedAction', () => {
+  beforeEach(() => {
+    m(getOrderById).mockResolvedValue({ id: 'ord-1', status: 'awaiting_price_approval' });
+    m(returnOrderUnwashed).mockResolvedValue({ success: true });
+  });
+
+  it('rejects non-admins', async () => {
+    m(assertRole).mockResolvedValue({ auth: null, error: 'Ingen tilgang' });
+
+    const result = await adminReturnUnwashedAction('ord-1');
+
+    expect(result).toEqual({ success: false, error: 'Ingen tilgang' });
+    expect(returnOrderUnwashed).not.toHaveBeenCalled();
+  });
+
+  it('errors when the order does not exist', async () => {
+    m(getOrderById).mockResolvedValue(null);
+
+    const result = await adminReturnUnwashedAction('ord-x');
+
+    expect(result).toEqual({ success: false, error: 'Ordren ble ikke funnet' });
+    expect(returnOrderUnwashed).not.toHaveBeenCalled();
+  });
+
+  it('returns from the status the order is in, as the admin, and revalidates', async () => {
+    for (const status of ['awaiting_price_approval', 'price_declined']) {
+      m(getOrderById).mockResolvedValue({ id: 'ord-1', status });
+
+      const result = await adminReturnUnwashedAction('ord-1');
+
+      expect(result).toEqual({ success: true });
+      expect(returnOrderUnwashed).toHaveBeenLastCalledWith('ord-1', status, {
+        role: 'admin',
+        userId: 'admin-1',
+      });
+    }
+    expect(revalidatePath).toHaveBeenCalledWith('/admin/orders/ord-1');
+  });
+
+  it('refuses every other status', async () => {
+    for (const status of ['picked_up', 'ready_to_wash', 'in_cleaning', 'ready_for_delivery', 'completed']) {
+      m(getOrderById).mockResolvedValue({ id: 'ord-1', status });
+
+      const result = await adminReturnUnwashedAction('ord-1');
+
+      expect(result.success).toBe(false);
+    }
+    expect(returnOrderUnwashed).not.toHaveBeenCalled();
+    expect(revalidatePath).not.toHaveBeenCalled();
+  });
+});
+
 describe('adminMarkDeliveredAction', () => {
   it('rejects non-admins', async () => {
     m(assertRole).mockResolvedValue({ auth: null, error: 'Ingen tilgang' });
@@ -986,6 +1081,23 @@ describe('overrideOrderPriceAction', () => {
       expect(result).toEqual({ success: true });
     }
     expect(updateOrderPricingByAdmin).toHaveBeenCalledTimes(4);
+  });
+
+  it('refuses an order that is delivered back unwashed', async () => {
+    m(getOrderById).mockResolvedValue({
+      ...IN_CLEANING_ORDER,
+      status: 'ready_for_delivery',
+      returned_unwashed: true,
+    });
+
+    const result = await overrideOrderPriceAction('ord-1', { wash_loads: 3, pricing_notes: '' });
+
+    expect(result).toEqual({
+      success: false,
+      error: 'Tøyet leveres tilbake uvasket — ordren har ingen pris å overstyre',
+    });
+    expect(getPaymentsByOrderId).not.toHaveBeenCalled();
+    expect(updateOrderPricingByAdmin).not.toHaveBeenCalled();
   });
 
   it('rejects when the customer already has a live payment', async () => {

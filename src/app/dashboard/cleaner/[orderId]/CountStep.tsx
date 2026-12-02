@@ -8,6 +8,7 @@ import {
   calculateOrderPrice,
   computeDiscountOre,
   getEmptyIroningDetails,
+  isPriceAboveEstimate,
   formatKr,
   formatKrExact,
   MAX_WASH_LOADS_PER_ORDER,
@@ -23,6 +24,7 @@ import {
   PRIMARY_BUTTON,
   STEPPER_BUTTON,
   STEP_TITLE,
+  Warning,
   useStepAction,
 } from './step-ui';
 
@@ -33,6 +35,10 @@ interface CountStepProps {
   /** Where the ironing counter starts: the bedding sets the customer ordered ironed. */
   initialIronedBeddingSets: number;
   promo: OrderPromo | null;
+  /** The customer's checkout estimate in øre (before promo); null on an order without one. */
+  estimatedTotalOre: number | null;
+  /** A new count after the customer declined: start from the previous count. */
+  initialWashLoads?: number;
 }
 
 /**
@@ -40,10 +46,17 @@ interface CountStepProps {
  * e-mails it to the customer and makes the order ready to wash — the count
  * cannot be changed by the cleaner afterwards.
  */
-export function CountStep({ orderId, needsIroning, initialIronedBeddingSets, promo }: CountStepProps) {
+export function CountStep({
+  orderId,
+  needsIroning,
+  initialIronedBeddingSets,
+  promo,
+  estimatedTotalOre,
+  initialWashLoads = 0,
+}: CountStepProps) {
   const { isLoading, error, run } = useStepAction();
   const [confirming, setConfirming] = useState(false);
-  const [washLoads, setWashLoads] = useState(0);
+  const [washLoads, setWashLoads] = useState(initialWashLoads);
   const [ironedBeddingSets, setIronedBeddingSets] = useState(initialIronedBeddingSets);
   const [note, setNote] = useState('');
   const [showNote, setShowNote] = useState(false);
@@ -57,6 +70,9 @@ export function CountStep({ orderId, needsIroning, initialIronedBeddingSets, pro
   });
   const discountOre = promo ? computeDiscountOre(price.total_ore, promo) : 0;
   const customerPaysOre = Math.max(0, price.total_ore - discountOre);
+  // Same rule as the server (submitWashCount): the FULL price against the estimate.
+  const needsApproval = washLoads > 0 && isPriceAboveEstimate(price.total_ore, estimatedTotalOre);
+  const noteMissing = needsApproval && note.trim() === '';
 
   return (
     <section className={`${CARD} space-y-4`}>
@@ -170,10 +186,18 @@ export function CountStep({ orderId, needsIroning, initialIronedBeddingSets, pro
         </div>
       )}
 
-      {showNote ? (
+      {needsApproval && (
+        <Warning>
+          Prisen er høyere enn kundens estimat
+          {estimatedTotalOre !== null ? ` (ca. ${formatKr(estimatedTotalOre)})` : ''}. Kunden må
+          godkjenne prisen før du kan starte vasken. Skriv hvorfor i notatet.
+        </Warning>
+      )}
+
+      {showNote || needsApproval ? (
         <label className="block">
           <span className="mb-1.5 block text-sm font-medium text-dark-gray">
-            Notat til kunden (valgfritt)
+            {needsApproval ? 'Notat til kunden (må fylles ut)' : 'Notat til kunden (valgfritt)'}
           </span>
           <textarea
             value={note}
@@ -202,24 +226,34 @@ export function CountStep({ orderId, needsIroning, initialIronedBeddingSets, pro
 
       {confirming ? (
         <div className={CONFIRM_BLOCK}>
-          <p className="text-medium-gray">
-            Kunden får en e-post med antall vask og prisen
-            {customerPaysOre > 0 ? (
-              <>
-                {' '}
-                (<span className="font-semibold tabular-nums text-dark-gray">
-                  {formatKrExact(customerPaysOre)}
-                </span>
-                ). Kunden belastes først når tøyet er klart.
-              </>
-            ) : (
-              '. Rabatten dekker hele beløpet, så kunden belastes ikke.'
-            )}{' '}
-            Antall vask kan ikke endres etterpå.
-          </p>
+          {needsApproval ? (
+            <p className="text-medium-gray">
+              Kunden får en e-post med notatet ditt, antall vask og prisen (
+              <span className="font-semibold tabular-nums text-dark-gray">
+                {formatKrExact(customerPaysOre)}
+              </span>
+              ), og må godkjenne før du kan starte vasken. Du får e-post når kunden har svart.
+            </p>
+          ) : (
+            <p className="text-medium-gray">
+              Kunden får en e-post med antall vask og prisen
+              {customerPaysOre > 0 ? (
+                <>
+                  {' '}
+                  (<span className="font-semibold tabular-nums text-dark-gray">
+                    {formatKrExact(customerPaysOre)}
+                  </span>
+                  ). Kunden belastes først når tøyet er klart.
+                </>
+              ) : (
+                '. Rabatten dekker hele beløpet, så kunden belastes ikke.'
+              )}{' '}
+              Antall vask kan ikke endres etterpå.
+            </p>
+          )}
           <ConfirmRow
             isLoading={isLoading}
-            confirmLabel="Bekreft opptelling"
+            confirmLabel={needsApproval ? 'Send til kunden' : 'Bekreft opptelling'}
             onCancel={() => setConfirming(false)}
             onConfirm={() =>
               run(() =>
@@ -236,10 +270,16 @@ export function CountStep({ orderId, needsIroning, initialIronedBeddingSets, pro
         <button
           type="button"
           onClick={() => setConfirming(true)}
-          disabled={washLoads === 0}
+          disabled={washLoads === 0 || noteMissing}
           className={PRIMARY_BUTTON}
         >
-          {washLoads === 0 ? 'Tell opp vasken først' : 'Send opptellingen'}
+          {washLoads === 0
+            ? 'Tell opp vasken først'
+            : noteMissing
+              ? 'Skriv et notat til kunden først'
+              : needsApproval
+                ? 'Send til kunden for godkjenning'
+                : 'Send opptellingen'}
         </button>
       )}
     </section>

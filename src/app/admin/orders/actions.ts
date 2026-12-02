@@ -14,6 +14,7 @@ import {
 import { completeDeliveredOrder } from '@/lib/services/complete-order';
 import { markOrderReadyAndCharge } from '@/lib/services/ready-order';
 import { startWash, submitWashCount, type WashCountInput } from '@/lib/services/wash-flow';
+import { approvePrice, returnOrderUnwashed } from '@/lib/services/price-approval';
 import { addOrderEvent } from '@/lib/database/order-events';
 import {
   ADMIN_PRICEABLE_STATUSES,
@@ -315,6 +316,63 @@ export async function adminStartWashAction(orderId: string): Promise<AdminLogist
 }
 
 /**
+ * «Godkjenn på vegne av kunden» — the customer said yes by phone or e-mail
+ * and cannot (or will not) press the button. Same service as the customer's
+ * approvePriceAction: guarded awaiting_price_approval → ready_to_wash, a
+ * price_approved event with actor admin, and the e-mail to the cleaner. The
+ * customer gets no e-mail.
+ */
+export async function adminApprovePriceAction(orderId: string): Promise<AdminLogisticsResult> {
+  const { auth, error: authError } = await assertRole(['admin']);
+  if (authError || !auth) return { success: false, error: authError ?? 'Ikke autentisert' };
+
+  const result = await approvePrice(orderId, { role: 'admin', userId: auth.authUserId });
+  if (!result.success) {
+    return { success: false, error: result.error };
+  }
+
+  revalidatePath('/admin/orders');
+  revalidatePath(`/admin/orders/${orderId}`);
+  return { success: true };
+}
+
+/**
+ * «Lever tilbake uvasket» on the cleaner's behalf — while the price waits for
+ * the customer or after the customer declined it. Same service as the
+ * cleaner's returnUnwashedAction: one guarded write to ready_for_delivery
+ * with 0 washes, 0 kr and returned_unwashed, a returned_unwashed event with
+ * actor admin, and the customer e-mail. Nothing is charged.
+ */
+export async function adminReturnUnwashedAction(orderId: string): Promise<AdminLogisticsResult> {
+  const { auth, error: authError } = await assertRole(['admin']);
+  if (authError || !auth) return { success: false, error: authError ?? 'Ikke autentisert' };
+
+  const order = await getOrderById(orderId);
+  if (!order) {
+    return { success: false, error: 'Ordren ble ikke funnet' };
+  }
+  if (order.status !== 'awaiting_price_approval' && order.status !== 'price_declined') {
+    return {
+      success: false,
+      error:
+        'Tøyet kan bare leveres tilbake uvasket mens prisen venter på kunden eller er avslått',
+    };
+  }
+
+  const result = await returnOrderUnwashed(orderId, order.status, {
+    role: 'admin',
+    userId: auth.authUserId,
+  });
+  if (!result.success) {
+    return { success: false, error: result.error };
+  }
+
+  revalidatePath('/admin/orders');
+  revalidatePath(`/admin/orders/${orderId}`);
+  return { success: true };
+}
+
+/**
  * Admin fallback when the cleaner forgot to tap «Levert til kunden».
  * Without it the next subscription order is never generated.
  */
@@ -537,6 +595,15 @@ export async function overrideOrderPriceAction(
   const order = await getOrderById(orderId);
   if (!order) {
     return { success: false, error: 'Ordren ble ikke funnet' };
+  }
+
+  // Delivered back unwashed: 0 washes, 0 kr, nothing to charge — there is no
+  // price to correct, and a price would make the order chargeable again.
+  if (order.returned_unwashed) {
+    return {
+      success: false,
+      error: 'Tøyet leveres tilbake uvasket — ordren har ingen pris å overstyre',
+    };
   }
 
   const deliveredButUnpaid =

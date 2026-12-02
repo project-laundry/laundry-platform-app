@@ -3,18 +3,32 @@ import type { Mock } from 'vitest';
 
 vi.mock('@/lib/database/orders', () => ({ updateOrderStatusGuarded: vi.fn() }));
 vi.mock('@/lib/database/order-events', () => ({ addOrderEvent: vi.fn() }));
-vi.mock('@/lib/services/customer-emails', () => ({ sendWashCountedEmail: vi.fn() }));
+vi.mock('@/lib/services/customer-emails', () => ({
+  sendWashCountedEmail: vi.fn(),
+  sendPriceApprovalRequestEmail: vi.fn(),
+}));
 
 import { updateOrderStatusGuarded } from '@/lib/database/orders';
 import { addOrderEvent } from '@/lib/database/order-events';
-import { sendWashCountedEmail } from '@/lib/services/customer-emails';
+import { sendPriceApprovalRequestEmail, sendWashCountedEmail } from '@/lib/services/customer-emails';
 import { MAX_WASH_LOADS_PER_ORDER } from '@/lib/config/pricing';
 import { WASH_NOTE_MAX_LENGTH } from '@/lib/config/washing';
-import { startWash, submitWashCount, type WashCountOrder } from './wash-flow';
+import {
+  PRICE_ABOVE_ESTIMATE_NOTE_ERROR,
+  startWash,
+  submitWashCount,
+  type WashCountOrder,
+} from './wash-flow';
 
 const m = (fn: unknown) => fn as Mock;
 
-const ORDER: WashCountOrder = { id: 'ord-1', status: 'picked_up', needs_ironing: false, promo: null };
+const ORDER: WashCountOrder = {
+  id: 'ord-1',
+  status: 'picked_up',
+  needs_ironing: false,
+  promo: null,
+  customer_estimate: null,
+};
 const CLEANER = { role: 'cleaner' as const, userId: 'user-1' };
 const count = (wash_loads: number, ironed_bedding_sets = 0, note = '') => ({
   wash_loads,
@@ -222,6 +236,160 @@ describe('submitWashCount', () => {
 
     expect(result).toEqual({ success: true });
     expect(sendWashCountedEmail).toHaveBeenCalledWith('ord-1', null);
+  });
+});
+
+describe('submitWashCount — price above the customer estimate', () => {
+  // The customer estimated 720,30 kr — exactly the price of 2 washes.
+  const ESTIMATED: WashCountOrder = {
+    ...ORDER,
+    customer_estimate: {
+      bags: 2,
+      bedding_sets: 0,
+      iron_everyday_items: 0,
+      iron_formal_items: 0,
+      iron_bedding: false,
+      estimated_total_ore: 72030,
+    },
+  };
+
+  it('goes to ready_to_wash when the price equals the estimate', async () => {
+    const result = await submitWashCount(ESTIMATED, count(2), CLEANER);
+
+    expect(result).toEqual({ success: true });
+    expect(updateOrderStatusGuarded).toHaveBeenCalledWith(
+      'ord-1',
+      'picked_up',
+      'ready_to_wash',
+      expect.objectContaining({ total_cost_ore: 72030 })
+    );
+    expect(sendWashCountedEmail).toHaveBeenCalledWith('ord-1', 'ev-1');
+    expect(sendPriceApprovalRequestEmail).not.toHaveBeenCalled();
+  });
+
+  it('goes to awaiting_price_approval with the price, and asks the customer instead of «Vasken er talt opp»', async () => {
+    const result = await submitWashCount(ESTIMATED, count(3, 0, 'Tre fulle maskiner'), CLEANER);
+
+    expect(result).toEqual({ success: true });
+    expect(updateOrderStatusGuarded).toHaveBeenCalledTimes(1);
+    expect(updateOrderStatusGuarded).toHaveBeenCalledWith('ord-1', 'picked_up', 'awaiting_price_approval', {
+      wash_loads: 3,
+      ironing_details: null,
+      total_cost_ore: 101930,
+      cleaner_payout_ore: 71351,
+      pricing_notes: 'Tre fulle maskiner',
+      price_calculated_at: expect.any(String),
+      promo: null,
+    });
+    expect(m(addOrderEvent).mock.calls[0][0]).toMatchObject({
+      type: 'wash_counted',
+      data: { needs_approval: true, note: 'Tre fulle maskiner' },
+    });
+    expect(sendPriceApprovalRequestEmail).toHaveBeenCalledWith('ord-1', 'ev-1');
+    expect(sendWashCountedEmail).not.toHaveBeenCalled();
+  });
+
+  it('requires a note when the price is above the estimate, without writing', async () => {
+    const result = await submitWashCount(ESTIMATED, count(3, 0, '   '), CLEANER);
+
+    expect(result).toEqual({ success: false, error: PRICE_ABOVE_ESTIMATE_NOTE_ERROR });
+    expect(updateOrderStatusGuarded).not.toHaveBeenCalled();
+    expect(addOrderEvent).not.toHaveBeenCalled();
+    expect(sendPriceApprovalRequestEmail).not.toHaveBeenCalled();
+  });
+
+  it('compares the full price, not the price after a promo', async () => {
+    const promo = {
+      promo_code_id: 'pc-1',
+      code: 'HALV',
+      discount_type: 'percentage' as const,
+      discount_value: 50,
+      max_discount_ore: null,
+    };
+
+    // 3 washes = 1 019,30 kr; the customer pays 509,65 kr — below the estimate, but the full price is above it.
+    await submitWashCount({ ...ESTIMATED, promo }, count(3, 0, 'Tre fulle maskiner'), CLEANER);
+
+    expect(updateOrderStatusGuarded).toHaveBeenCalledWith(
+      'ord-1',
+      'picked_up',
+      'awaiting_price_approval',
+      expect.objectContaining({ total_cost_ore: 50965, cleaner_payout_ore: 71351 })
+    );
+  });
+
+  it('never asks for approval on an order without an estimate', async () => {
+    await submitWashCount(ORDER, count(10), CLEANER);
+
+    expect(m(updateOrderStatusGuarded).mock.calls[0][2]).toBe('ready_to_wash');
+    expect(sendPriceApprovalRequestEmail).not.toHaveBeenCalled();
+  });
+
+  it('lets the cleaner count again after a decline, guarded on price_declined', async () => {
+    const declined: WashCountOrder = { ...ESTIMATED, status: 'price_declined' };
+
+    await submitWashCount(declined, count(2), CLEANER);
+    await submitWashCount(declined, count(3, 0, 'Fortsatt tre'), CLEANER);
+
+    expect(m(updateOrderStatusGuarded).mock.calls[0].slice(0, 3)).toEqual([
+      'ord-1',
+      'price_declined',
+      'ready_to_wash',
+    ]);
+    expect(m(updateOrderStatusGuarded).mock.calls[1].slice(0, 3)).toEqual([
+      'ord-1',
+      'price_declined',
+      'awaiting_price_approval',
+    ]);
+    expect(sendWashCountedEmail).toHaveBeenCalledTimes(1);
+    expect(sendPriceApprovalRequestEmail).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses the cleaner while the price waits for the customer', async () => {
+    const result = await submitWashCount(
+      { ...ESTIMATED, status: 'awaiting_price_approval' },
+      count(2),
+      CLEANER
+    );
+
+    expect(result).toEqual({
+      success: false,
+      error: 'Prisen venter på svar fra kunden — opptellingen kan ikke endres nå',
+    });
+    expect(updateOrderStatusGuarded).not.toHaveBeenCalled();
+  });
+
+  it('lets an admin count while the price waits for the customer', async () => {
+    const result = await submitWashCount(
+      { ...ESTIMATED, status: 'awaiting_price_approval' },
+      count(2),
+      { role: 'admin', userId: 'admin-1' }
+    );
+
+    expect(result).toEqual({ success: true });
+    expect(m(updateOrderStatusGuarded).mock.calls[0].slice(0, 3)).toEqual([
+      'ord-1',
+      'awaiting_price_approval',
+      'ready_to_wash',
+    ]);
+  });
+
+  it('still asks the customer when the event could not be stored', async () => {
+    m(addOrderEvent).mockResolvedValue(null);
+
+    await submitWashCount(ESTIMATED, count(3, 0, 'Tre fulle maskiner'), CLEANER);
+
+    expect(sendPriceApprovalRequestEmail).toHaveBeenCalledWith('ord-1', null);
+  });
+
+  it('sends nothing when the guarded write does not apply', async () => {
+    m(updateOrderStatusGuarded).mockResolvedValue(null);
+
+    const result = await submitWashCount(ESTIMATED, count(3, 0, 'Tre fulle maskiner'), CLEANER);
+
+    expect(result.success).toBe(false);
+    expect(addOrderEvent).not.toHaveBeenCalled();
+    expect(sendPriceApprovalRequestEmail).not.toHaveBeenCalled();
   });
 });
 

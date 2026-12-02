@@ -3,6 +3,7 @@
 import { createAdminClient } from '@/lib/supabase/admin';
 import type { Order, OrderStatus, OrderWithRelations, Customer, User, Subscription, OrderIroningDetails, OrderPromo, CustomerEstimate, Cleaner, DeliveryIfAbsent } from '@/types/database';
 import { ACTIVE_STATUSES, PRE_PICKUP_STATUSES } from '@/lib/utils/order-status';
+import { todayInOslo } from '@/lib/utils/date';
 
 /**
  * Order with customer and subscription details for cleaner dashboard
@@ -797,11 +798,55 @@ export async function getOrdersForPickupReminder(
 }
 
 /**
+ * The orders that get a price-approval reminder today: status
+ * awaiting_price_approval, and the price started waiting BEFORE today in the
+ * Norwegian calendar (`today` = YYYY-MM-DD from todayInOslo()). An order that
+ * started waiting today got its request e-mail today and is left alone until
+ * tomorrow. Same shape as getOrderForCustomerEmail. Admin client — the only
+ * caller is the price-approval-reminders cron route. Returns null when the
+ * query fails (logged), so the route can answer 500 instead of "0 to send".
+ *
+ * The day comparison runs here, not in SQL: only a handful of orders wait at
+ * any time, and todayInOslo() is the one place the Norwegian day is decided.
+ */
+export async function getOrdersForPriceApprovalReminder(
+  today: string
+): Promise<OrderForCustomerEmail[] | null> {
+  const supabase = createAdminClient();
+
+  const { data, error } = await supabase
+    .from('orders')
+    .select(`
+      *,
+      customer:customers!customer_id(
+        email_preferences,
+        user:users!user_id(email, full_name)
+      ),
+      subscription:subscriptions(frequency, status),
+      cleaner:cleaners!orders_cleaner_id_fkey(display_name)
+    `)
+    .eq('status', 'awaiting_price_approval')
+    .order('created_at', { ascending: true });
+
+  if (error) {
+    console.error('[getOrdersForPriceApprovalReminder] Error fetching orders:', error);
+    return null;
+  }
+
+  return (data as OrderForCustomerEmail[]).filter(
+    (order) =>
+      order.awaiting_price_approval_at !== null &&
+      todayInOslo(new Date(order.awaiting_price_approval_at)) < today
+  );
+}
+
+/**
  * The completed orders delivered on the given YYYY-MM-DD date (delivery_date
  * is stamped with the real delivery day on completion), each with what a
  * customer e-mail needs (same shape as getOrderForCustomerEmail). Admin client
  * — the only caller is the evaluation-requests cron route. Returns null when
  * the query fails (logged), so the route can answer 500 instead of "0 to send".
+ * Orders delivered back unwashed are left out: they are never evaluated.
  */
 export async function getOrdersDeliveredOn(
   deliveryDate: string
@@ -820,6 +865,7 @@ export async function getOrdersDeliveredOn(
       cleaner:cleaners!orders_cleaner_id_fkey(display_name)
     `)
     .eq('status', 'completed')
+    .eq('returned_unwashed', false)
     .eq('delivery_date', deliveryDate)
     .order('created_at', { ascending: true });
 

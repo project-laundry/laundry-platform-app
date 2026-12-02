@@ -9,6 +9,7 @@ import {
   applyPromoDiscount,
   formatKr,
   getEmptyIroningDetails,
+  isPriceAboveEstimate,
   MAX_WASH_LOADS_PER_ORDER,
 } from '@/lib/config/pricing';
 import { WASH_NOTE_MAX_LENGTH } from '@/lib/config/washing';
@@ -38,6 +39,7 @@ export function PriceOverrideForm({
   initialNotes,
   ironedBeddingSets,
   promo,
+  estimatedTotalOre,
 }: {
   orderId: string;
   mode: 'count' | 'override';
@@ -47,6 +49,8 @@ export function PriceOverrideForm({
    *  ironing — the field is then not shown and ironing is not priced. */
   ironedBeddingSets: number | null;
   promo: OrderPromo | null;
+  /** The customer's checkout estimate in øre (before promo). Only read in count mode. */
+  estimatedTotalOre?: number | null;
 }) {
   const router = useRouter();
   const [washLoads, setWashLoads] = useState(Math.max(1, initialWashLoads));
@@ -65,8 +69,16 @@ export function PriceOverrideForm({
         ironedBeddingSets === null ? null : { ...getEmptyIroningDetails(), bedding: ironedSets },
     });
     const { total_cost_ore } = applyPromoDiscount(breakdown.total_ore, promo);
-    return { total_cost_ore, cleaner_payout_ore: breakdown.cleaner_payout_ore, minimum_applied: breakdown.minimum_applied };
+    return {
+      total_cost_ore,
+      full_price_ore: breakdown.total_ore,
+      cleaner_payout_ore: breakdown.cleaner_payout_ore,
+      minimum_applied: breakdown.minimum_applied,
+    };
   }, [washLoads, ironedSets, ironedBeddingSets, promo]);
+
+  // Same rule as the server (submitWashCount). An override never asks the customer.
+  const needsApproval = isCount && isPriceAboveEstimate(preview.full_price_ore, estimatedTotalOre);
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -149,12 +161,24 @@ export function PriceOverrideForm({
         </label>
       )}
 
+      {needsApproval && (
+        <div className="flex items-start gap-2 rounded-2xl bg-amber-50 px-3.5 py-2.5 text-sm text-amber-800">
+          <AlertCircle className="mt-0.5 size-4 shrink-0" />
+          <p>
+            Prisen er høyere enn kundens estimat
+            {typeof estimatedTotalOre === 'number' ? ` (${formatKr(estimatedTotalOre)})` : ''}. Kunden
+            må godkjenne den før vasken, og notatet må fylles ut.
+          </p>
+        </div>
+      )}
+
       <label className="block">
         <span className="mb-1.5 block text-sm font-medium text-dark-gray">
-          {isCount ? 'Notat til kunden' : 'Prisnotat'}
+          {isCount ? (needsApproval ? 'Notat til kunden (må fylles ut)' : 'Notat til kunden') : 'Prisnotat'}
         </span>
         <input
           value={notes}
+          required={needsApproval}
           maxLength={WASH_NOTE_MAX_LENGTH}
           onChange={(e) => {
             setSaved(false);
@@ -162,7 +186,9 @@ export function PriceOverrideForm({
           }}
           placeholder={
             isCount
-              ? 'Valgfritt — kunden får notatet i e-posten'
+              ? needsApproval
+                ? 'Hvorfor prisen ble høyere — kunden får notatet i e-posten'
+                : 'Valgfritt — kunden får notatet i e-posten'
               : 'Valgfritt — f.eks. hvorfor prisen ble endret'
           }
           className={inputClass}
@@ -185,7 +211,9 @@ export function PriceOverrideForm({
           {isPending
             ? 'Lagrer...'
             : isCount
-              ? `Registrer opptelling ${formatKr(preview.total_cost_ore)}`
+              ? needsApproval
+                ? `Send til kunden for godkjenning ${formatKr(preview.total_cost_ore)}`
+                : `Registrer opptelling ${formatKr(preview.total_cost_ore)}`
               : `Lagre pris ${formatKr(preview.total_cost_ore)}`}
         </button>
         {saved && (

@@ -32,7 +32,7 @@ export default async function OrderDetailPage({ params }: OrderPageProps) {
 
   return (
     <>
-      <OrderDetailsView order={order} events={events} />
+      <OrderDetailsView order={order} events={events} viewOnly={viewer.viewAs} />
       <ViewAsBanner />
     </>
   );

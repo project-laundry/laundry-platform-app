@@ -14,6 +14,7 @@ import {
 import { completeDeliveredOrder } from '@/lib/services/complete-order';
 import { markOrderReadyAndCharge } from '@/lib/services/ready-order';
 import { startWash, submitWashCount, type WashCountInput } from '@/lib/services/wash-flow';
+import { returnOrderUnwashed } from '@/lib/services/price-approval';
 import { sendOrderPickedUpEmail } from '@/lib/services/customer-emails';
 import { sendAdminOrderUnassignedEmail, sendCleanerNewOrderEmail } from '@/lib/services/staff-emails';
 import { todayInOslo } from '@/lib/utils/date';
@@ -126,6 +127,41 @@ export async function startWashAction(
   }
 
   const result = await startWash(orderId);
+  if (!result.success) {
+    return { success: false, error: result.error };
+  }
+
+  revalidateOrder(orderId);
+  return { success: true };
+}
+
+/**
+ * «Lever tilbake uvasket» — the cleaner's second exit after the customer
+ * declined the price with a message (the first is counting again with
+ * submitWashCountAction). Only from price_declined: while the price still
+ * waits for the customer, the cleaner has no action. The guarded write, the
+ * returned_unwashed event and the customer e-mail live in returnOrderUnwashed
+ * (lib/services/price-approval.ts). Nothing is charged and nothing is paid out.
+ */
+export async function returnUnwashedAction(
+  orderId: string
+): Promise<{ success: boolean; error?: string }> {
+  const loaded = await loadCleanerOrder(orderId);
+  if (loaded.error !== null) {
+    return { success: false, error: loaded.error };
+  }
+
+  if (loaded.order.status !== 'price_declined') {
+    return {
+      success: false,
+      error: 'Tøyet kan bare leveres tilbake uvasket etter at kunden har avslått prisen',
+    };
+  }
+
+  const result = await returnOrderUnwashed(orderId, 'price_declined', {
+    role: 'cleaner',
+    userId: loaded.userId,
+  });
   if (!result.success) {
     return { success: false, error: result.error };
   }

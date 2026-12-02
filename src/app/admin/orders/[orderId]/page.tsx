@@ -7,6 +7,7 @@ import { OrderTimeline } from '@/components/orders/OrderTimeline';
 import { getAvailableCleanersForCity } from '@/lib/database/cleaners';
 import { StatusBadge } from '@/components/dashboard/StatusBadge';
 import {
+  ADMIN_COUNT_STATUSES,
   ADMIN_PRICEABLE_STATUSES,
   CHARGED_STATUSES,
   PRE_PICKUP_STATUSES,
@@ -26,9 +27,11 @@ import { AdminLogisticsControl } from './AdminLogisticsControl';
 import { RetryChargeControl } from './RetryChargeControl';
 import { CancelOrderControl } from './CancelOrderControl';
 import { PriceOverrideForm } from './PriceOverrideForm';
+import { PriceDecisionControl } from './PriceDecisionControl';
 import { AdminNotesForm } from './AdminNotesForm';
 import { requireRole } from '@/lib/auth/require-role';
 import { deliveryIfAbsentLabel } from '@/lib/config/delivery';
+import { latestPriceDeclineMessage } from '@/lib/config/price-approval';
 
 const cardClass =
   'rounded-3xl border border-cream-dark/80 bg-warm-white/80 p-5 shadow-[var(--shadow-card)] backdrop-blur';
@@ -79,17 +82,24 @@ export default async function AdminOrderDetailPage({
           : 0))
       : null;
 
-  // The wash count on the cleaner's behalf (adminSubmitWashCountAction).
-  const canCount = order.status === 'picked_up';
+  // The wash count on the cleaner's behalf (adminSubmitWashCountAction): right
+  // after pickup, and again while a price above the estimate waits for the
+  // customer or is declined.
+  const canCount = ADMIN_COUNT_STATUSES.includes(order.status);
   // Price override: same gate as overrideOrderPriceAction, which re-checks it.
   // A delivered order stays priceable while it has a price and nothing is
   // charged (failed charge) — the admin corrects it, then «Belast på nytt».
+  // Never for laundry that goes back unwashed: it has no price.
   const canOverridePrice =
+    !order.returned_unwashed &&
     (ADMIN_PRICEABLE_STATUSES.includes(order.status) ||
       (order.status === 'completed' &&
         order.total_cost_ore !== null &&
         order.total_cost_ore > 0)) &&
     !hasLivePayment(payments);
+  // What the customer wrote when declining the price with «Annet».
+  const declineMessage =
+    order.status === 'price_declined' ? latestPriceDeclineMessage(events) : null;
   const cancellable = PRE_PICKUP_STATUSES.includes(order.status);
   const priced = order.wash_loads > 0 && order.total_cost_ore !== null;
 
@@ -167,13 +177,45 @@ export default async function AdminOrderDetailPage({
         </div>
       )}
 
+      {(order.status === 'awaiting_price_approval' || order.status === 'price_declined') && (
+        <div className={`mt-4 ${cardClass}`}>
+          <h2 className="text-sm font-medium uppercase tracking-[0.18em] text-sea-green">
+            Prisgodkjenning
+          </h2>
+          <p className="mt-2 text-dark-gray">
+            {order.status === 'awaiting_price_approval'
+              ? 'Prisen er høyere enn kundens estimat og venter på svar fra kunden.'
+              : 'Kunden har avslått prisen. Renseren skal telle opp på nytt eller levere tøyet tilbake uvasket.'}
+          </p>
+          {order.status === 'price_declined' && (
+            <p className="mt-1 whitespace-pre-line text-sm text-medium-gray">
+              {declineMessage
+                ? `Kunden skriver: «${declineMessage}»`
+                : 'Kundens beskjed kunne ikke hentes – se Tidslinje.'}
+            </p>
+          )}
+          <div className="mt-3">
+            <PriceDecisionControl
+              orderId={order.id}
+              canApprove={order.status === 'awaiting_price_approval'}
+            />
+          </div>
+        </div>
+      )}
+
       <div className={`mt-4 ${cardClass}`}>
         <h2 className="text-sm font-medium uppercase tracking-[0.18em] text-sea-green">Pris</h2>
         <p className="mt-2 text-dark-gray">
           {order.total_cost_ore !== null ? formatKr(order.total_cost_ore) : 'Ikke talt opp ennå'}
         </p>
-        {order.pricing_notes && (
-          <p className="mt-0.5 text-sm text-medium-gray">{order.pricing_notes}</p>
+        {order.returned_unwashed ? (
+          <p className="mt-0.5 text-sm text-medium-gray">
+            Tøyet leveres tilbake uvasket. Kunden betaler ingenting, og renseren får ingen utbetaling.
+          </p>
+        ) : (
+          order.pricing_notes && (
+            <p className="mt-0.5 text-sm text-medium-gray">{order.pricing_notes}</p>
+          )
         )}
         <dl className="mt-3 space-y-1.5 text-sm">
           {order.customer_estimate && (
@@ -204,18 +246,19 @@ export default async function AdminOrderDetailPage({
         {canCount && (
           <div className="mt-4 border-t border-cream-dark/60 pt-4">
             <p className="mb-3 text-sm text-medium-gray">
-              Renseren har ikke talt opp vasken. Registrer opptellingen her hvis renseren ikke får
-              gjort det. Kunden får e-posten «Vasken er talt opp» med antall og pris, og ordren blir
-              klar til vask.
+              {order.status === 'picked_up'
+                ? 'Renseren har ikke talt opp vasken. Registrer opptellingen her hvis renseren ikke får gjort det. Er prisen ikke høyere enn kundens estimat, får kunden e-posten «Vasken er talt opp» og ordren blir klar til vask. Er den høyere, må kunden godkjenne den først.'
+                : 'Registrer en ny opptelling her hvis opptellingen er feil eller kunden vil ha noe annet. Er den nye prisen ikke høyere enn kundens estimat, blir ordren klar til vask. Er den høyere, får kunden en ny e-post og må godkjenne den.'}
             </p>
             <PriceOverrideForm
               key="count"
               orderId={order.id}
               mode="count"
               initialWashLoads={order.wash_loads}
-              initialNotes={null}
+              initialNotes={order.status === 'picked_up' ? null : order.pricing_notes}
               ironedBeddingSets={ironedBeddingSets}
               promo={order.promo}
+              estimatedTotalOre={order.customer_estimate?.estimated_total_ore ?? null}
             />
           </div>
         )}

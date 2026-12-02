@@ -71,6 +71,15 @@ describe('submitEvaluationAction', () => {
     expect(createEvaluation).not.toHaveBeenCalled();
   });
 
+  it('rejects an order that was delivered back unwashed', async () => {
+    m(getOrderForEvaluation).mockResolvedValue({ ...ORDER, returned_unwashed: true });
+
+    const result = await submitEvaluationAction('ord-1', VALID);
+
+    expect(result).toEqual({ success: false, error: 'Vi fant ikke bestillingen.' });
+    expect(createEvaluation).not.toHaveBeenCalled();
+  });
+
   it('stores the cleaned answers for a completed order', async () => {
     const result = await submitEvaluationAction('ord-1', VALID);
 

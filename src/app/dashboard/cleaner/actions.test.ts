@@ -21,6 +21,7 @@ vi.mock('@/lib/services/staff-emails', () => ({
 vi.mock('@/lib/payments/vipps/service', () => ({ createChargeForCompletedOrder: vi.fn() }));
 vi.mock('@/lib/services/complete-order', () => ({ completeDeliveredOrder: vi.fn() }));
 vi.mock('@/lib/services/wash-flow', () => ({ submitWashCount: vi.fn(), startWash: vi.fn() }));
+vi.mock('@/lib/services/price-approval', () => ({ returnOrderUnwashed: vi.fn() }));
 vi.mock('@/lib/email/admin-mail', () => ({ sendToAdmins: vi.fn() }));
 vi.mock('@/lib/services/customer-emails', () => ({
   sendPriceReceiptEmail: vi.fn(),
@@ -41,11 +42,13 @@ import { createChargeForCompletedOrder } from '@/lib/payments/vipps/service';
 import { sendOrderPickedUpEmail, sendPriceReceiptEmail } from '@/lib/services/customer-emails';
 import { sendToAdmins } from '@/lib/email/admin-mail';
 import { startWash, submitWashCount } from '@/lib/services/wash-flow';
+import { returnOrderUnwashed } from '@/lib/services/price-approval';
 import {
   declineCleanerOrder,
   markOrderPickedUpAction,
   markOrderDeliveredAction,
   markOrderReadyForDelivery,
+  returnUnwashedAction,
   startWashAction,
   submitWashCountAction,
 } from './actions';
@@ -308,6 +311,58 @@ describe('startWashAction', () => {
 
     expect(result.success).toBe(false);
     expect(startWash).not.toHaveBeenCalled();
+  });
+});
+
+describe('returnUnwashedAction', () => {
+  beforeEach(() => {
+    m(getOrderByIdAndCleanerId).mockResolvedValue({ id: 'ord-1', status: 'price_declined' });
+    m(returnOrderUnwashed).mockResolvedValue({ success: true });
+  });
+
+  it("returns the cleaner's own declined order through the service, as the cleaner", async () => {
+    const result = await returnUnwashedAction('ord-1');
+
+    expect(result).toEqual({ success: true });
+    expect(getOrderByIdAndCleanerId).toHaveBeenCalledWith('ord-1', 'cl-1');
+    expect(returnOrderUnwashed).toHaveBeenCalledWith('ord-1', 'price_declined', {
+      role: 'cleaner',
+      userId: 'user-1',
+    });
+  });
+
+  it('refuses while the price still waits for the customer, and in every other status', async () => {
+    for (const status of ['awaiting_price_approval', 'picked_up', 'ready_to_wash', 'in_cleaning']) {
+      m(getOrderByIdAndCleanerId).mockResolvedValue({ id: 'ord-1', status });
+
+      const result = await returnUnwashedAction('ord-1');
+
+      expect(result).toEqual({
+        success: false,
+        error: 'Tøyet kan bare leveres tilbake uvasket etter at kunden har avslått prisen',
+      });
+    }
+    expect(returnOrderUnwashed).not.toHaveBeenCalled();
+  });
+
+  it('passes a refusal from the service through', async () => {
+    m(returnOrderUnwashed).mockResolvedValue({
+      success: false,
+      error: 'Ordren har endret status — last siden på nytt',
+    });
+
+    const result = await returnUnwashedAction('ord-1');
+
+    expect(result).toEqual({ success: false, error: 'Ordren har endret status — last siden på nytt' });
+  });
+
+  it("rejects another cleaner's order", async () => {
+    m(getOrderByIdAndCleanerId).mockResolvedValue(null);
+
+    const result = await returnUnwashedAction('ord-1');
+
+    expect(result).toEqual({ success: false, error: 'Ordre ikke funnet eller ikke tildelt deg' });
+    expect(returnOrderUnwashed).not.toHaveBeenCalled();
   });
 });
 

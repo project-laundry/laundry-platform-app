@@ -132,6 +132,20 @@ export const ADMIN_PRICEABLE_STATUSES: readonly OrderStatus[] = [
   'ready_for_delivery',
 ];
 
+/**
+ * Statuses in which the cleaner may send the wash count: right after pickup,
+ * and again after the customer declined the price with a message. NOT while
+ * the price waits for the customer.
+ */
+export const CLEANER_COUNT_STATUSES: readonly OrderStatus[] = ['picked_up', 'price_declined'];
+
+/** Statuses in which an admin may send the wash count on the cleaner's behalf. */
+export const ADMIN_COUNT_STATUSES: readonly OrderStatus[] = [
+  'picked_up',
+  'awaiting_price_approval',
+  'price_declined',
+];
+
 /** The six segments of the customer progress bar. */
 export const CUSTOMER_PROGRESS_STEPS: readonly OrderStatus[] = [
   'pending_assignment',

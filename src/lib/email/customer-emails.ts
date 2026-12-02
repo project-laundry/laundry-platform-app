@@ -404,6 +404,107 @@ export function buildWashCountedEmail(
   );
 }
 
+// ─── Price approval (request + daily reminder) ──────────────────────────────
+
+/**
+ * Sent when the wash count gave a price above the customer's estimate and the
+ * order waits in awaiting_price_approval (`kind` = 'request'), and once a day
+ * by the reminder cron for as long as it stays there (`kind` = 'reminder').
+ * Carries the cleaner's note (unreviewed, as written), the count, the price
+ * lines, the discount and the customer's own estimate, and links to the order
+ * page — approving or declining needs a login, so the e-mail has no approve
+ * link of its own. Nothing is charged before the laundry is done.
+ */
+export function buildPriceApprovalEmail(
+  order: OrderForCustomerEmail,
+  options: CustomerEmailOptions,
+  kind: 'request' | 'reminder' = 'request'
+): CustomerEmail {
+  const total = order.total_cost_ore ?? 0;
+  const note = order.pricing_notes?.trim() || null;
+  const estimate = order.customer_estimate?.estimated_total_ore ?? null;
+  const reminder = kind === 'reminder';
+
+  const priceRows = countedPriceRows(order);
+  if (estimate !== null) {
+    priceRows.push({ label: 'Estimatet ditt', value: `ca. ${formatKr(estimate)}` });
+  }
+
+  const blocks: Block[] = [
+    greeting(order),
+    paragraph(
+      reminder
+        ? 'Vi venter fortsatt på svaret ditt. Renseren har talt opp vasken, og prisen ble høyere enn estimatet ditt. Vasken starter ikke før du har svart.'
+        : 'Renseren har talt opp vasken, og prisen ble høyere enn estimatet ditt. Vasken starter ikke før du har svart.'
+    ),
+  ];
+  if (note) {
+    blocks.push(paragraph(`Fra renseren: «${note}»`));
+  }
+  blocks.push(
+    heading(`Bestilling #${order.order_number}`),
+    rows(priceRows),
+    heading('Hva gjør du nå'),
+    paragraph(
+      'Logg inn og velg «Godkjenn» eller «Avslå» på bestillingssiden. Avslår du, kan du få tøyet levert tilbake uvasket uten å betale noe, eller skrive hva du ønsker i stedet.'
+    ),
+    paragraph(
+      total > 0
+        ? `Godkjenner du, trekkes ${formatKrExact(total)} via Vipps-avtalen din når tøyet er ferdig vasket.`
+        : 'Godkjenner du, dekker rabatten hele beløpet – ingenting trekkes fra Vipps-avtalen din.'
+    )
+  );
+  if (!reminder) {
+    blocks.push(paragraph('Du får en påminnelse hver dag til du har svart.'));
+  }
+  blocks.push(button('Se prisen og svar', orderUrl(order, options)), closing());
+
+  return finishCustomer(
+    reminder
+      ? `Påminnelse: prisen for bestilling #${order.order_number} venter på svaret ditt`
+      : `Godkjenn prisen for bestilling #${order.order_number} – ${formatKrExact(total)}`,
+    reminder ? 'Prisen venter på svaret ditt' : 'Godkjenn prisen før vasken starter',
+    blocks,
+    options
+  );
+}
+
+// ─── Returned unwashed ──────────────────────────────────────────────────────
+
+/**
+ * Sent when the cleaner or an admin has registered that the laundry goes back
+ * unwashed (the customer declined the price with a message, and no new price
+ * was agreed). NOT sent when the customer chose «Lever tøyet tilbake uvasket»
+ * themselves on the order page. States that nothing is charged; promises no
+ * delivery time.
+ */
+export function buildReturnedUnwashedEmail(
+  order: OrderForCustomerEmail,
+  options: CustomerEmailOptions
+): CustomerEmail {
+  const blocks: Block[] = [
+    greeting(order),
+    paragraph(
+      `Tøyet ditt for bestilling #${order.order_number} blir levert tilbake uvasket. Du betaler ingenting for denne bestillingen – ingenting trekkes fra Vipps-avtalen din.`
+    ),
+    heading('Levering'),
+    paragraph(
+      order.delivery_if_absent
+        ? `Renseren leverer tøyet tilbake til ${order.street}, ${order.postal_code} ${order.city}. ${deliveryEmailSentence(order.delivery_if_absent)}`
+        : `Renseren leverer tøyet tilbake til ${order.street}, ${order.postal_code} ${order.city}.`
+    ),
+    button('Se bestillingen', orderUrl(order, options)),
+    closing(),
+  ];
+
+  return finishCustomer(
+    `Tøyet leveres tilbake uvasket – bestilling #${order.order_number}`,
+    'Tøyet leveres tilbake uvasket',
+    blocks,
+    options
+  );
+}
+
 // ─── #26 Laundry done, payment sent to Vipps ────────────────────────────────
 
 /**
@@ -562,7 +663,11 @@ export function buildOrderDeliveredEmail(
 ): CustomerEmail {
   const blocks: Block[] = [
     greeting(order),
-    paragraph(`Tøyet ditt er levert, og bestilling #${order.order_number} er fullført.`),
+    paragraph(
+      order.returned_unwashed
+        ? `Tøyet ditt er levert tilbake uvasket, og bestilling #${order.order_number} er avsluttet.`
+        : `Tøyet ditt er levert, og bestilling #${order.order_number} er fullført.`
+    ),
     heading('Levering'),
     rows([
       { label: 'Levert', value: formatLongDate(order.delivery_date) },

@@ -51,15 +51,17 @@ Staging/production values are set **per environment** in the Vercel dashboard.
 | `NEXT_PUBLIC_VIPPS_ALLOW_FORCE_ACCEPT` | `true` (enables the "Auto-godkjenn avtale" test checkbox) | **unset** — never add it to Production |
 | `GOOGLE_MAPS_API_KEY` | Maps Platform key (Geocoding API enabled) | same, or a prod-restricted key |
 | `ANTHROPIC_API_KEY` | Anthropic API key (cleaner onboarding photo recognition; optional) | separate prod key from the Anthropic Console |
-| `CRON_SECRET` | any random string (lets you curl the cron routes on staging) | a different random string — Vercel sends it on every cron call to `/api/cron/admin-digest`, `/api/cron/pickup-reminders` and `/api/cron/evaluation-requests` |
+| `CRON_SECRET` | any random string (lets you curl the cron routes on staging) | a different random string — Vercel sends it on every cron call to `/api/cron/admin-digest`, `/api/cron/pickup-reminders`, `/api/cron/evaluation-requests` and `/api/cron/price-approval-reminders` |
 | `RESEND_API_KEY` | Resend API key — sends the customer e-mails (order confirmation, receipt, payment failed) to the staging test accounts and the curl-tested admin digest | Resend API key for the verified `nooracare.no` sending domain (customer e-mails + admin digest) |
 | `ADMIN_DIGEST_FROM` | optional; default `NooraCare <varsel@nooracare.no>` | same |
 | `NEXT_PUBLIC_POSTHOG_KEY` | **unset locally**; Preview → `develop`: the *NooraCare staging* PostHog project key | the *NooraCare production* PostHog project key — inlined at build time, redeploy after adding |
 
-> `CRON_SECRET` protects the three cron routes declared in `vercel.json` (Production only):
+> `CRON_SECRET` protects the four cron routes declared in `vercel.json` (Production only):
 > `GET /api/cron/admin-digest` (daily admin digest, 06:00 UTC),
-> `GET /api/cron/pickup-reminders` (customer pickup reminders, 16:00 UTC) and
-> `GET /api/cron/evaluation-requests` (customer evaluation e-mails, 09:00 UTC). Staging has no
+> `GET /api/cron/pickup-reminders` (customer pickup reminders, 16:00 UTC),
+> `GET /api/cron/evaluation-requests` (customer evaluation e-mails, 09:00 UTC) and
+> `GET /api/cron/price-approval-reminders` (reminders about a price that waits for the
+> customer's approval, 08:00 UTC). Staging has no
 > crons — test any of them there with
 > `curl -i -H "Authorization: Bearer <CRON_SECRET>" https://test.nooracare.no/api/cron/<name>`.
 > Order generation is still webhook-driven.
@@ -190,6 +192,19 @@ details live — the footer, `/kontakt` and the legal pages all read from it.
    same evening sends nothing twice. Vercel → project → *Settings* → *Cron Jobs* lists
    `/api/cron/pickup-reminders` at `0 16 * * *` (17:00 Oslo in winter, 18:00 in summer; on the
    Hobby plan it fires at some point within that hour).
+
+12. **Price approval reminder e-mail.** Same `CRON_SECRET` and `RESEND_API_KEY` — no new
+   variables. This is the project's fourth cron: after the production deploy, open Vercel →
+   project → *Settings* → *Cron Jobs* and check that all four are listed, the new one as
+   `/api/cron/price-approval-reminders` at `0 8 * * *` (09:00 Oslo in winter, 10:00 in summer).
+   If the deployment failed or the job is missing, the plan's limit on cron jobs is reached.
+   Then trigger it once by hand:
+   ```bash
+   curl -i -H "Authorization: Bearer <CRON_SECRET>" https://nooracare.no/api/cron/price-approval-reminders
+   ```
+   must answer `200 {"date":"<today>","sent":<n>,"failed":0}`, where `<n>` is the number of
+   orders that have waited for the customer's price approval since before today (0 is a valid
+   answer). Calling it again the same day sends nothing twice.
 
 ---
 

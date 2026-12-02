@@ -2,9 +2,11 @@ import { describe, it, expect } from 'vitest';
 import type { OrderStatus } from '@/types/database';
 import {
   ACTIVE_STATUSES,
+  ADMIN_COUNT_STATUSES,
   ADMIN_PRICEABLE_STATUSES,
   AT_CLEANER_STATUSES,
   CHARGED_STATUSES,
+  CLEANER_COUNT_STATUSES,
   CUSTOMER_PROGRESS_STEPS,
   DELIVERY_STATUSES,
   ORDER_STATUS_LABELS,
@@ -164,5 +166,16 @@ describe('customer progress bar', () => {
         expect(CUSTOMER_PROGRESS_STEPS).toContain(segment);
       }
     }
+  });
+});
+
+describe('wash count statuses', () => {
+  it('lets the cleaner count after pickup and after a decline, never while the price waits', () => {
+    expect(CLEANER_COUNT_STATUSES).toEqual(['picked_up', 'price_declined']);
+    expect(CLEANER_COUNT_STATUSES).not.toContain('awaiting_price_approval');
+  });
+
+  it('lets an admin count in all three statuses before the wash', () => {
+    expect(ADMIN_COUNT_STATUSES).toEqual(['picked_up', 'awaiting_price_approval', 'price_declined']);
   });
 });

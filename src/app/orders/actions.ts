@@ -42,6 +42,8 @@ import { isRateLimited } from "@/lib/utils/rate-limit";
 import { checkAndGenerateNextOrders } from "@/lib/services/order-generation";
 import { sendOrderCancelledEmail, sendPickupRescheduledEmail } from "@/lib/services/customer-emails";
 import { sendCleanerPickupRescheduledEmails } from "@/lib/services/staff-emails";
+import { approvePrice, declinePrice } from "@/lib/services/price-approval";
+import type { PriceDeclineInput } from "@/lib/config/price-approval";
 import { cancelSubscriptionAction } from "@/app/dashboard/subscription/actions";
 import { validatePostalCode } from "@/lib/validation/cleaner";
 import type {
@@ -1234,5 +1236,81 @@ export async function updateOrderPickupDateAction(
   } catch (error) {
     console.error('Error updating pickup date:', error);
     return { success: false, error: 'En feil oppstod' };
+  }
+}
+
+/**
+ * The customer approves a price above their estimate (the approval card on
+ * the order page): the order goes awaiting_price_approval → ready_to_wash and
+ * the cleaner is e-mailed (approvePrice in lib/services/price-approval.ts).
+ * Real session only — never the «Se som» viewer.
+ */
+export async function approvePriceAction(orderId: string): Promise<ActionResult> {
+  try {
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+
+    if (!user) {
+      return { success: false, error: 'Du er logget ut. Logg inn på nytt og prøv igjen.' };
+    }
+
+    const customer = await getCustomerByUserId(user.id);
+    if (!customer) {
+      return { success: false, error: 'Vi fant ikke kundeprofilen din. Logg inn på nytt og prøv igjen.' };
+    }
+
+    const order = await getOrderWithDetailsByIdAndCustomerId(orderId, customer.id);
+    if (!order) {
+      return { success: false, error: 'Vi fant ikke bestillingen. Last siden på nytt og prøv igjen.' };
+    }
+
+    if (order.status !== 'awaiting_price_approval') {
+      return { success: false, error: 'Prisen venter ikke lenger på svar. Last siden på nytt.' };
+    }
+
+    return await approvePrice(order.id, { role: 'customer', userId: user.id });
+  } catch (error) {
+    console.error('Error approving price:', error);
+    return { success: false, error: 'Noe gikk galt. Prøv igjen.' };
+  }
+}
+
+/**
+ * The customer declines a price above their estimate: «Lever tøyet tilbake
+ * uvasket» (free — the order goes straight to ready_for_delivery) or «Annet»
+ * with a required text (the order goes to price_declined and the cleaner
+ * follows up). The rule and both writes live in declinePrice
+ * (lib/services/price-approval.ts). Real session only.
+ */
+export async function declinePriceAction(
+  orderId: string,
+  input: PriceDeclineInput
+): Promise<ActionResult> {
+  try {
+    const supabase = await createClient();
+    const { data: { user } } = await supabase.auth.getUser();
+
+    if (!user) {
+      return { success: false, error: 'Du er logget ut. Logg inn på nytt og prøv igjen.' };
+    }
+
+    const customer = await getCustomerByUserId(user.id);
+    if (!customer) {
+      return { success: false, error: 'Vi fant ikke kundeprofilen din. Logg inn på nytt og prøv igjen.' };
+    }
+
+    const order = await getOrderWithDetailsByIdAndCustomerId(orderId, customer.id);
+    if (!order) {
+      return { success: false, error: 'Vi fant ikke bestillingen. Last siden på nytt og prøv igjen.' };
+    }
+
+    if (order.status !== 'awaiting_price_approval') {
+      return { success: false, error: 'Prisen venter ikke lenger på svar. Last siden på nytt.' };
+    }
+
+    return await declinePrice(order.id, input, { role: 'customer', userId: user.id });
+  } catch (error) {
+    console.error('Error declining price:', error);
+    return { success: false, error: 'Noe gikk galt. Prøv igjen.' };
   }
 }

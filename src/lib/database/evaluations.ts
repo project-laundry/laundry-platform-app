@@ -18,6 +18,8 @@ export interface EvaluationOrder {
   customer_id: string;
   status: OrderStatus;
   order_number: string;
+  /** Delivered back unwashed — such an order is never evaluated. */
+  returned_unwashed: boolean;
 }
 
 /** The few order fields the evaluation form needs. Null for an unknown or malformed id. */
@@ -26,7 +28,7 @@ export async function getOrderForEvaluation(orderId: string): Promise<Evaluation
 
   const { data, error } = await createAdminClient()
     .from('orders')
-    .select('id, customer_id, status, order_number')
+    .select('id, customer_id, status, order_number, returned_unwashed')
     .eq('id', orderId)
     .maybeSingle();
 

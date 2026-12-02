@@ -22,6 +22,8 @@ import {
   buildCleanerNewOrderEmail,
   buildCleanerOrderMovedEmail,
   buildCleanerPickupRescheduledEmail,
+  buildCleanerPriceApprovedEmail,
+  buildCleanerPriceDeclinedEmail,
   type StaffTextEmail,
 } from '@/lib/email/staff-emails';
 import type { CustomerEmail } from '@/lib/email/customer-emails';
@@ -305,5 +307,76 @@ export async function sendAdminNewCleanerEmail(cleanerId: string): Promise<void>
     );
   } catch (error) {
     console.error(`[Staff e-mail] New-cleaner e-mail to admins for ${cleanerId} failed:`, error);
+  }
+}
+
+/**
+ * «Prisen er godkjent» to the order's cleaner. Called by approvePrice
+ * (lib/services/price-approval.ts) after the guarded write to ready_to_wash.
+ * One e-mail per approval: the key is the id of the price_approved event;
+ * when that event could not be stored the order id is used instead.
+ */
+export async function sendCleanerPriceApprovedEmail(
+  orderId: string,
+  eventId: string | null,
+  approvedBy: 'customer' | 'admin'
+): Promise<void> {
+  try {
+    const url = appUrl();
+    if (!url) return;
+
+    const order = await getOrderForStaffEmail(orderId);
+    if (!order) {
+      console.error(`[Staff e-mail] Order ${orderId} not found — price-approved e-mail skipped`);
+      return;
+    }
+    if (!order.cleaner) {
+      console.log(`[Staff e-mail] Order ${orderId} has no cleaner — nothing to send to a cleaner`);
+      return;
+    }
+
+    await deliverToCleaner(
+      order.cleaner.user.email,
+      buildCleanerPriceApprovedEmail(order, approvedBy, { appUrl: url }),
+      `price-approved/${eventId ?? `order-${order.id}`}`
+    );
+  } catch (error) {
+    console.error(`[Staff e-mail] Price-approved e-mail for ${orderId} failed:`, error);
+  }
+}
+
+/**
+ * «Kunden avslo prisen» to the order's cleaner. Called by declinePrice and by
+ * the customer path of returnOrderUnwashed (lib/services/price-approval.ts)
+ * after their guarded write. One e-mail per decline: the key is the id of the
+ * price_declined event; when that event could not be stored the order id is
+ * used instead.
+ */
+export async function sendCleanerPriceDeclinedEmail(
+  orderId: string,
+  eventId: string | null,
+  decline: { choice: 'return' | 'other'; message: string | null }
+): Promise<void> {
+  try {
+    const url = appUrl();
+    if (!url) return;
+
+    const order = await getOrderForStaffEmail(orderId);
+    if (!order) {
+      console.error(`[Staff e-mail] Order ${orderId} not found — price-declined e-mail skipped`);
+      return;
+    }
+    if (!order.cleaner) {
+      console.log(`[Staff e-mail] Order ${orderId} has no cleaner — nothing to send to a cleaner`);
+      return;
+    }
+
+    await deliverToCleaner(
+      order.cleaner.user.email,
+      buildCleanerPriceDeclinedEmail(order, decline, { appUrl: url }),
+      `price-declined/${eventId ?? `order-${order.id}`}`
+    );
+  } catch (error) {
+    console.error(`[Staff e-mail] Price-declined e-mail for ${orderId} failed:`, error);
   }
 }

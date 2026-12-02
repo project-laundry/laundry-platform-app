@@ -19,7 +19,7 @@ export async function submitEvaluationAction(orderId: string, input: unknown): P
     }
 
     const order = typeof orderId === 'string' ? await getOrderForEvaluation(orderId) : null;
-    if (!order || order.status !== 'completed') {
+    if (!order || order.status !== 'completed' || order.returned_unwashed) {
       return { success: false, error: 'Vi fant ikke bestillingen.' };
     }
 

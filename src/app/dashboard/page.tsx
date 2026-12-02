@@ -46,6 +46,10 @@ export default async function DashboardPage() {
   ]);
   const nextOrder = upcomingOrders.length > 0 ? upcomingOrders[0] : null;
   const laterOrders = upcomingOrders.slice(1);
+  // A price above the estimate waits for the customer: say so first.
+  const awaitingApproval = upcomingOrders.filter(
+    (order) => order.status === 'awaiting_price_approval'
+  );
 
   // Read from the users row (editable on /dashboard/settings), not from the
   // signup-time auth metadata, which would go stale after a name change.
@@ -112,6 +116,21 @@ export default async function DashboardPage() {
           </div>
         ) : (
           <>
+            {/* A price that waits for the customer's answer */}
+            {awaitingApproval.map((order) => (
+              <Link
+                key={order.id}
+                href={`/orders/details/${order.id}`}
+                className="mt-4 flex items-start gap-2 rounded-2xl bg-amber-50 px-3.5 py-2.5 text-sm text-amber-800 animate-in fade-in slide-in-from-bottom-3 duration-500"
+              >
+                <AlertCircle className="mt-0.5 size-4 shrink-0" />
+                <span>
+                  Prisen for bestilling #{order.order_number} venter på svaret ditt.{' '}
+                  <span className="font-medium underline underline-offset-2">Se prisen og svar</span>
+                </span>
+              </Link>
+            ))}
+
             {/* Next pickup */}
             <div
               className="mt-4 animate-in fade-in slide-in-from-bottom-3 duration-500"

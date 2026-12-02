@@ -8,6 +8,8 @@ import {
   assignCleanerToPendingOrder,
   declineOrder,
   getOrderByPaymentAgreementId,
+  getOrdersDeliveredOn,
+  getOrdersForPriceApprovalReminder,
   updateOrderStatusGuarded,
 } from './orders';
 
@@ -196,5 +198,67 @@ describe('updateOrderStatusGuarded', () => {
     maybeSingle.mockResolvedValue({ data: null, error: null });
 
     await expect(updateOrderStatusGuarded('ord-1', 'picked_up', 'ready_to_wash')).resolves.toBeNull();
+  });
+});
+
+describe('getOrdersForPriceApprovalReminder', () => {
+  // from('orders').select(...).eq('status', 'awaiting_price_approval').order('created_at', {...})
+  const order = vi.fn();
+  const eq = vi.fn(() => ({ order }));
+  const select = vi.fn(() => ({ eq }));
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    m(createAdminClient).mockReturnValue({ from: vi.fn(() => ({ select })) });
+  });
+
+  it('keeps the orders that started waiting before today in the Norwegian calendar', async () => {
+    order.mockResolvedValue({
+      data: [
+        // 23:30 in Oslo on 1 December — yesterday.
+        { id: 'ord-1', awaiting_price_approval_at: '2026-12-01T22:30:00.000Z' },
+        // 00:30 in Oslo on 2 December — today, although still 1 December in UTC.
+        { id: 'ord-2', awaiting_price_approval_at: '2026-12-01T23:30:00.000Z' },
+        { id: 'ord-3', awaiting_price_approval_at: '2026-11-28T09:00:00.000Z' },
+        { id: 'ord-4', awaiting_price_approval_at: null },
+      ],
+      error: null,
+    });
+
+    const result = await getOrdersForPriceApprovalReminder('2026-12-02');
+
+    expect(result?.map((row) => row.id)).toEqual(['ord-1', 'ord-3']);
+    expect(eq).toHaveBeenCalledWith('status', 'awaiting_price_approval');
+    expect(order).toHaveBeenCalledWith('created_at', { ascending: true });
+  });
+
+  it('returns null when the query fails', async () => {
+    order.mockResolvedValue({ data: null, error: { message: 'boom' } });
+
+    await expect(getOrdersForPriceApprovalReminder('2026-12-02')).resolves.toBeNull();
+  });
+});
+
+describe('getOrdersDeliveredOn', () => {
+  // from('orders').select(...).eq('status').eq('returned_unwashed').eq('delivery_date').order(...)
+  const order = vi.fn();
+  const eq = vi.fn();
+  const select = vi.fn(() => ({ eq }));
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    eq.mockReturnValue({ eq, order });
+    order.mockResolvedValue({ data: [{ id: 'ord-1' }], error: null });
+    m(createAdminClient).mockReturnValue({ from: vi.fn(() => ({ select })) });
+  });
+
+  it('leaves out orders delivered back unwashed', async () => {
+    const result = await getOrdersDeliveredOn('2026-12-01');
+
+    expect(result).toEqual([{ id: 'ord-1' }]);
+    expect(eq).toHaveBeenCalledWith('status', 'completed');
+    expect(eq).toHaveBeenCalledWith('returned_unwashed', false);
+    expect(eq).toHaveBeenCalledWith('delivery_date', '2026-12-01');
   });
 });

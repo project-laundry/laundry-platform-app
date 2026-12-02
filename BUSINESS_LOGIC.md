@@ -255,7 +255,8 @@ The customer is told nothing in either case. Only an admin assigning a `pending_
 2. `picked_up` → `ready_to_wash` — the wash count
    - **Who:** Cleaner («Tell opp vasken» → «Send opptellingen»); admin fallback: the count form in the Pris card. Both go through `submitWashCount` in `lib/services/wash-flow.ts`.
    - **Action:** number of washes (1–15), bedding sets to iron when ironing was ordered, an optional note to the customer (max 500 characters, sent as written). The price is calculated (`calculateOrderPrice` → `applyPromoDiscount`) and stored with the count in the **same guarded write** as the status change. The cleaner cannot change the count afterwards.
-   - **E-mail + feed:** a `wash_counted` event and the customer e-mail «Vasken er talt opp» with the count, the price lines, the discount and the note. Nothing is charged yet.
+   - **Price rule:** the full price before promo is compared with the customer's checkout estimate (`isPriceAboveEstimate`). Not higher, or no estimate: the order goes to `ready_to_wash`. Higher: the note is required and the order goes to `awaiting_price_approval` instead — see [Price approval](#price-approval) below.
+   - **E-mail + feed:** a `wash_counted` event (`needs_approval` says which way it went) and one customer e-mail: «Vasken er talt opp» with the count, the price lines, the discount and the note — or the approval request. Nothing is charged yet.
 3. `ready_to_wash` → `in_cleaning`
    - **Who:** Cleaner («Start vask»); admin fallback «Start vask». No e-mail.
 4. `in_cleaning` → `ready_for_delivery`
@@ -265,7 +266,26 @@ The customer is told nothing in either case. Only an admin assigning a `pending_
    - **Who:** Cleaner («Tøyet er levert»); admin fallback «Marker som levert»
    - **Action:** `completeDeliveredOrder(orderId, 'ready_for_delivery')` stamps `delivery_date` to the actual date (Norwegian time), generates the next order (recurring), runs the agreement stop (the cancelled-subscription stop for a subscription order; for a one-time order `stopVippsAgreementForOneTimeOrder`, which stops the agreement when nothing is left to charge — a 0 kr total, or a charge that is already captured) and, last, sends the customer the "laundry delivered" e-mail (see [Customer E-mails](#customer-e-mails); a failed e-mail never fails the completion).
 
-**No price guard:** the counted price is charged as it is. The statuses `awaiting_price_approval`, `price_declined` (the customer approves a price above the estimate before the wash) and `in_ironing` exist in the enum but nothing enters them yet — see `PLAN_WASH_FLOW.md`.
+**No price guard, but customer approval:** a counted price is charged as it is — once the customer has accepted it. The status `in_ironing` exists in the enum but nothing enters it yet — see `PLAN_WASH_FLOW.md`.
+
+#### Price approval
+
+Applies when the count gives a full price (before promo) strictly above `customer_estimate.estimated_total_ore`. Orders without an estimate never need approval.
+
+1. `picked_up` → `awaiting_price_approval`
+   - **Who:** the cleaner's count (or the admin's). The note to the customer is **required** and goes out unreviewed.
+   - **E-mail:** the customer gets the approval request with the note, the price lines, their own estimate and a link to the order page. One reminder e-mail per day (daily cron) for as long as the order waits. The wash does not start.
+   - **Locked for the cleaner:** the cleaner cannot count again while the order waits. An admin can (the count form in the Pris card).
+2. The customer answers on the order page (login required):
+   - **«Godkjenn»** → `ready_to_wash`; `price_approved` event; the cleaner is e-mailed. From here the order is a normal order.
+   - **«Avslå» → «Lever tøyet tilbake uvasket»** → the order is returned unwashed (below); `price_declined` event with `choice: 'return'`; the cleaner is e-mailed.
+   - **«Avslå» → «Annet»** with a required text (max 500 characters) → `price_declined`; `price_declined` event with the text; the cleaner is e-mailed the text.
+3. `price_declined` — the cleaner reads the text and either
+   - **counts again** («Tell opp på nytt»): the same rule again — not higher → `ready_to_wash` and «Vasken er talt opp»; still higher → `awaiting_price_approval` and a new approval request; or
+   - **returns the laundry unwashed** («Lever tilbake uvasket»): `returned_unwashed` event; the customer is e-mailed.
+4. **Admin fallbacks** on `/admin/orders/[orderId]`: «Godkjenn på vegne av kunden» (no customer e-mail), «Lever tilbake uvasket» (from `awaiting_price_approval` or `price_declined`), and the count form in both statuses. Admins are not e-mailed about any of this; an order that waits more than 24 hours after pickup is on the «Hentet, ikke startet vask» list.
+
+**Returned unwashed:** one guarded write moves the order to `ready_for_delivery` with 0 washes, `total_cost_ore = 0`, `cleaner_payout_ore = 0` and `returned_unwashed = true`. A promo code stays used (the redemption is kept; the discount on the order becomes 0). No payment row and no Vipps charge are created. The cleaner delivers the laundry with the normal delivery step and is paid nothing; completion stops a one-time order's Vipps agreement like any 0 kr order. The customer gets the "delivered" e-mail saying the laundry came back unwashed, no evaluation e-mail, and the evaluation form refuses the order. An admin cannot override the price of a returned order.
 
 **Stuck before the wash:** an order picked up more than 24 hours ago (`PRE_WASH_STUCK_HOURS`) that is still not being washed is listed for the admins under «Hentet, ikke startet vask» on `/admin` and in the daily digest.
 
@@ -336,7 +356,7 @@ There are two independent, customer-initiated cancellation actions, plus a Vipps
 
 ### Audit Trail (MVP)
 
-- **Orders:** the table `order_events` is the order feed. A database trigger (`log_order_status_change`) writes one `status_changed` event for every new order and every status change, so no code path can forget it; application code adds the decisions (`wash_counted`, `price_overridden`, and later `price_approved`, `price_declined`, `returned_unwashed`, `delivery_date_changed`) with `addOrderEvent`, each with who did it (`actor_role`, `actor_user_id`). The admin order page («Tidslinje»), the cleaner's order page and the customer's order page («Historikk») render it with `OrderTimeline`; `describeOrderEvent` decides the wording and what each audience sees. Orders created before the feed existed got one event per stored timestamp. The timestamp columns (`picked_up_at`, `ready_to_wash_at`, … — latest entry wins) remain for queries.
+- **Orders:** the table `order_events` is the order feed. A database trigger (`log_order_status_change`) writes one `status_changed` event for every new order and every status change, so no code path can forget it; application code adds the decisions (`wash_counted`, `price_overridden`, `price_approved`, `price_declined`, `returned_unwashed`, and later `delivery_date_changed`) with `addOrderEvent`, each with who did it (`actor_role`, `actor_user_id`). The admin order page («Tidslinje»), the cleaner's order page and the customer's order page («Historikk») render it with `OrderTimeline`; `describeOrderEvent` decides the wording and what each audience sees. Orders created before the feed existed got one event per stored timestamp. The timestamp columns (`picked_up_at`, `ready_to_wash_at`, … — latest entry wins) remain for queries.
 - **Subscriptions:** `started_at`, `paused_at`, `cancelled_at`, `expires_at`
 - **Payments:** `created_at`, `authorized_at`, `captured_at`, `failed_at`, `cancelled_at`, `refunded_at`
 
@@ -350,6 +370,9 @@ Transactional only (no consent needed), Norwegian, from NooraCare (`no-reply@noo
 |---|---|---|
 | Order confirmation | Vipps agreement activated and the first order exists (subscription or one-time) | pickup date + address; bags / bedding sets; estimate row «Estimat: ca. X kr» (no explanation) — with a promo code: «Estimat før rabatt», «Rabatt (KODE)» and «Estimat» after the discount; subscriptions only (not in the first version): frequency, next pickup is automatic, how to cancel (`/dashboard/subscription`). If the order has no cleaner yet (`pending_assignment`): the pickup is still confirmed for the chosen date (same subject and «Dato» row); the intro adds that we are assigning a local cleaner, the customer does not need to do anything, and gets an e-mail when the cleaner is in place — never a deadline, never "the date is not confirmed" |
 | Wash counted | The cleaner (or an admin on the cleaner's behalf) has counted the washes; the order becomes `ready_to_wash` | price lines (machines × 299 kr, ironing, pickup/delivery, service fee, minimum if applied), promo deduction, total; the cleaner's note; that the amount is drawn via Vipps when the laundry is done. Nothing is charged yet |
+| Price approval | The count gave a price above the customer's estimate; the order waits in `awaiting_price_approval` | the cleaner's note, the price lines, the customer's estimate, what approving and declining mean, link to the order page. Sent instead of "wash counted" |
+| Price approval reminder | Daily cron, for every order still in `awaiting_price_approval` since before today | the same content, opening with "we are still waiting for your answer" |
+| Returned unwashed | The cleaner or an admin returns the laundry unwashed | that the laundry comes back unwashed and nothing is charged |
 | Laundry done + payment | Cleaner (or admin fallback) marks the order ready and the Vipps charge is created; again on every admin «Belast på nytt»; also for a 0-total promo order | that the laundry is done; "betalingen på X er sendt til Vipps … trekkes automatisk via Vipps-avtalen din i løpet av et par dager" + Vipps reference; while the order is `ready_for_delivery`/`out_for_delivery` and has a delivery choice: a «Levering» section with the customer's choice for "nobody home", their delivery note, and that it can be changed on the order page until delivery. No price lines |
 | Payment failed | Vipps reports `charge-failed` or `charge-creation-failed` (the payment row is marked `failed` first) | which order and amount; retry policy: delivery is unaffected, check the card/agreement in Vipps, we re-charge within a few days (admin «Belast på nytt»), we get in touch if that fails too |
 | Laundry delivered | The order becomes `completed` (cleaner «Levert til kunden», admin «Marker som levert»); never on `out_for_delivery` | delivered date + address; payment line that matches the payment state — nothing charged (0 total), "er trukket" (captured) or "trekkes automatisk … i løpet av et par dager" (charge in flight), and no payment line at all when the charge failed or was never created; subscriptions only (dormant): next pickup is set up automatically, date on Min side; link to the order. No review request, no marketing |

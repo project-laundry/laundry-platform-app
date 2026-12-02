@@ -462,3 +462,21 @@ export function estimateAfterPromo(
   const discountOre = promo ? computeDiscountOre(estimatedTotalOre, promo) : 0;
   return { discountOre, totalOre: estimatedTotalOre - discountOre };
 }
+
+/**
+ * The ONE rule for "the customer must approve the price before the wash":
+ * the full price before any promo (`calculateOrderPrice(...).total_ore`) is
+ * higher than the customer's checkout estimate
+ * (`order.customer_estimate.estimated_total_ore`). Equal is not higher. An
+ * order without an estimate never needs approval. Used by the wash count on
+ * the server (submitWashCount in lib/services/wash-flow.ts) and by the two
+ * count forms in the browser (the cleaner's CountStep, the admin's
+ * PriceOverrideForm), so what the form announces is what the server does.
+ */
+export function isPriceAboveEstimate(
+  fullPriceOre: number,
+  estimatedTotalOre: number | null | undefined
+): boolean {
+  if (typeof estimatedTotalOre !== 'number' || !Number.isFinite(estimatedTotalOre)) return false;
+  return fullPriceOre > estimatedTotalOre;
+}

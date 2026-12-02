@@ -33,6 +33,8 @@ interface DeliverStepProps {
    * the customer has NOT paid. Computed by the page from the payment rows.
    */
   chargeFailed: boolean;
+  /** orders.returned_unwashed — the customer declined the price and the laundry goes back as it is. */
+  returnedUnwashed: boolean;
 }
 
 /** Deliver back to the customer. */
@@ -43,6 +45,7 @@ export function DeliverStep({
   delivery,
   totalCostOre,
   chargeFailed,
+  returnedUnwashed,
 }: DeliverStepProps) {
   const { isLoading, error, run } = useStepAction();
   const [confirming, setConfirming] = useState(false);
@@ -50,12 +53,21 @@ export function DeliverStep({
   return (
     <section className={`${CARD} space-y-4`}>
       <div>
-        <h2 className={STEP_TITLE}>Lever tøyet til {customerFirstName}</h2>
+        <h2 className={STEP_TITLE}>
+          {returnedUnwashed
+            ? `Lever tøyet uvasket tilbake til ${customerFirstName}`
+            : `Lever tøyet til ${customerFirstName}`}
+        </h2>
         {/* Same window as the pickup (pickup-times.ts) */}
         <p className="mt-1 tabular-nums text-medium-gray">kl. {getPickupTimeRangeLabel()}</p>
       </div>
 
-      {chargeFailed ? (
+      {returnedUnwashed ? (
+        <Warning>
+          Tøyet skal ikke vaskes. Kunden betaler ingenting, og du får ingen utbetaling for dette
+          oppdraget.
+        </Warning>
+      ) : chargeFailed ? (
         <Warning>
           Belastningen av kunden feilet. Admin følger opp betalingen – du leverer tøyet som normalt.
         </Warning>

@@ -21,6 +21,7 @@ import {
   formatNok,
   formatNokWhole,
   getEmptyIroningDetails,
+  isPriceAboveEstimate,
   type IroningDetails,
 } from './pricing';
 import type { OrderSelection } from '@/types/order-flow';
@@ -370,5 +371,19 @@ describe('estimateAfterPromo', () => {
     expect(
       estimateAfterPromo(50000, { discount_type: 'fixed', discount_value: 90000, max_discount_ore: null })
     ).toEqual({ discountOre: 50000, totalOre: 0 });
+  });
+});
+
+describe('isPriceAboveEstimate', () => {
+  it('is true only when the full price is strictly above the estimate', () => {
+    expect(isPriceAboveEstimate(72031, 72030)).toBe(true);
+    expect(isPriceAboveEstimate(72030, 72030)).toBe(false);
+    expect(isPriceAboveEstimate(50000, 72030)).toBe(false);
+  });
+
+  it('never asks for approval on an order without an estimate', () => {
+    expect(isPriceAboveEstimate(101930, null)).toBe(false);
+    expect(isPriceAboveEstimate(101930, undefined)).toBe(false);
+    expect(isPriceAboveEstimate(101930, Number.NaN)).toBe(false);
   });
 });

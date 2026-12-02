@@ -15,6 +15,8 @@ vi.mock('@/lib/email/staff-emails', () => ({
   buildAdminOrderUnassignedEmail: vi.fn(() => ({ subject: 'Venter', text: 'tekst' })),
   buildCleanerPickupRescheduledEmail: vi.fn(() => ({ subject: 'Ny hentedato', text: 'tekst', html: '<p>html</p>' })),
   buildCleanerOrderMovedEmail: vi.fn(() => ({ subject: 'Flyttet', text: 'tekst', html: '<p>html</p>' })),
+  buildCleanerPriceApprovedEmail: vi.fn(() => ({ subject: 'Godkjent', text: 'tekst', html: '<p>html</p>' })),
+  buildCleanerPriceDeclinedEmail: vi.fn(() => ({ subject: 'Avslått', text: 'tekst', html: '<p>html</p>' })),
 }));
 
 import { getOrderForStaffEmail } from '@/lib/database/orders';
@@ -28,6 +30,8 @@ import {
   buildCleanerNewOrderEmail,
   buildCleanerOrderMovedEmail,
   buildCleanerPickupRescheduledEmail,
+  buildCleanerPriceApprovedEmail,
+  buildCleanerPriceDeclinedEmail,
 } from '@/lib/email/staff-emails';
 import {
   sendAdminNewCleanerEmail,
@@ -35,6 +39,8 @@ import {
   sendAdminOrderUnassignedEmail,
   sendCleanerNewOrderEmail,
   sendCleanerPickupRescheduledEmails,
+  sendCleanerPriceApprovedEmail,
+  sendCleanerPriceDeclinedEmail,
 } from './staff-emails';
 
 const m = (fn: unknown) => fn as Mock;
@@ -446,5 +452,79 @@ describe('sendAdminNewCleanerEmail', () => {
     m(getCleanerWithUserById).mockRejectedValue(new Error('db down'));
 
     await expect(sendAdminNewCleanerEmail('cl-9')).resolves.toBeUndefined();
+  });
+});
+
+describe('sendCleanerPriceApprovedEmail', () => {
+  it("e-mails the order's cleaner, keyed on the price_approved event", async () => {
+    await sendCleanerPriceApprovedEmail('ord-1', 'ev-1', 'customer');
+
+    expect(getOrderForStaffEmail).toHaveBeenCalledWith('ord-1');
+    expect(buildCleanerPriceApprovedEmail).toHaveBeenCalledWith(ORDER, 'customer', {
+      appUrl: 'https://nooracare.no',
+    });
+    expect(sendEmail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: ['ola@example.com'],
+        subject: 'Godkjent',
+        idempotencyKey: 'price-approved/ev-1',
+      })
+    );
+  });
+
+  it('falls back to the order id when the event could not be stored', async () => {
+    await sendCleanerPriceApprovedEmail('ord-1', null, 'admin');
+
+    expect(sendEmail).toHaveBeenCalledWith(
+      expect.objectContaining({ idempotencyKey: 'price-approved/order-ord-1' })
+    );
+  });
+
+  it('sends nothing for an order without a cleaner or an unknown order, and never throws', async () => {
+    m(getOrderForStaffEmail).mockResolvedValue(PENDING_ORDER);
+    await sendCleanerPriceApprovedEmail('ord-1', 'ev-1', 'customer');
+
+    m(getOrderForStaffEmail).mockResolvedValue(null);
+    await sendCleanerPriceApprovedEmail('ord-x', 'ev-1', 'customer');
+
+    m(getOrderForStaffEmail).mockRejectedValue(new Error('db down'));
+    await expect(sendCleanerPriceApprovedEmail('ord-1', 'ev-1', 'customer')).resolves.toBeUndefined();
+
+    expect(sendEmail).not.toHaveBeenCalled();
+  });
+});
+
+describe('sendCleanerPriceDeclinedEmail', () => {
+  const DECLINE = { choice: 'other' as const, message: 'Vask bare to maskiner' };
+
+  it("e-mails the order's cleaner, keyed on the price_declined event", async () => {
+    await sendCleanerPriceDeclinedEmail('ord-1', 'ev-2', DECLINE);
+
+    expect(buildCleanerPriceDeclinedEmail).toHaveBeenCalledWith(ORDER, DECLINE, {
+      appUrl: 'https://nooracare.no',
+    });
+    expect(sendEmail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: ['ola@example.com'],
+        subject: 'Avslått',
+        idempotencyKey: 'price-declined/ev-2',
+      })
+    );
+  });
+
+  it('falls back to the order id when the event could not be stored', async () => {
+    await sendCleanerPriceDeclinedEmail('ord-1', null, { choice: 'return', message: null });
+
+    expect(sendEmail).toHaveBeenCalledWith(
+      expect.objectContaining({ idempotencyKey: 'price-declined/order-ord-1' })
+    );
+  });
+
+  it('sends nothing for an order without a cleaner', async () => {
+    m(getOrderForStaffEmail).mockResolvedValue(PENDING_ORDER);
+
+    await sendCleanerPriceDeclinedEmail('ord-1', 'ev-2', DECLINE);
+
+    expect(sendEmail).not.toHaveBeenCalled();
   });
 });

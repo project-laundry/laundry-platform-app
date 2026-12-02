@@ -10,6 +10,8 @@ import { hasLivePayment } from '@/lib/utils/payment-status';
 import { OrderTimeline } from '@/components/orders/OrderTimeline';
 import { PickupStep } from './PickupStep';
 import { CountStep } from './CountStep';
+import { AwaitingApprovalStep } from './AwaitingApprovalStep';
+import { PriceDeclinedStep } from './PriceDeclinedStep';
 import { StartWashStep } from './StartWashStep';
 import { WashingStep } from './WashingStep';
 import { DeliverStep } from './DeliverStep';
@@ -23,6 +25,7 @@ import {
 import { monthKeyInOslo, monthLabel, payoutDueDate } from '@/lib/utils/payout';
 import { getPickupTimeRangeLabel } from '@/lib/config/pickup-times';
 import { deliveryCleanerText } from '@/lib/config/delivery';
+import { latestPriceDeclineMessage } from '@/lib/config/price-approval';
 import { buildSingleDestinationUrl } from '@/lib/utils/route';
 import { todayInOslo } from '@/lib/utils/date';
 import type { CustomerEstimate, OrderStatus } from '@/types/database';
@@ -205,10 +208,35 @@ export default async function OrderDetailsPage({ params }: OrderDetailsPageProps
           needsIroning={needsIroning}
           initialIronedBeddingSets={orderedIroningSets}
           promo={order.promo}
+          estimatedTotalOre={order.customer_estimate?.estimated_total_ore ?? null}
         />
       );
       break;
-    // PART 2 adds here: case 'awaiting_price_approval' and case 'price_declined'.
+    case 'awaiting_price_approval':
+      step = (
+        <AwaitingApprovalStep
+          washLoads={order.wash_loads}
+          ironedBeddingSets={ironedBeddingSets}
+          totalCostOre={order.total_cost_ore}
+          note={order.pricing_notes}
+          customerPhone={customerPhone}
+        />
+      );
+      break;
+    case 'price_declined':
+      step = (
+        <PriceDeclinedStep
+          orderId={order.id}
+          customerMessage={latestPriceDeclineMessage(events)}
+          customerPhone={customerPhone}
+          needsIroning={needsIroning}
+          initialIronedBeddingSets={ironedBeddingSets}
+          initialWashLoads={order.wash_loads}
+          promo={order.promo}
+          estimatedTotalOre={order.customer_estimate?.estimated_total_ore ?? null}
+        />
+      );
+      break;
     case 'ready_to_wash':
       step = (
         <StartWashStep
@@ -243,6 +271,7 @@ export default async function OrderDetailsPage({ params }: OrderDetailsPageProps
           }}
           totalCostOre={order.total_cost_ore}
           chargeFailed={chargeFailed}
+          returnedUnwashed={order.returned_unwashed}
         />
       );
       break;
@@ -326,15 +355,22 @@ export default async function OrderDetailsPage({ params }: OrderDetailsPageProps
         {order.status === 'completed' && (
           <section className={CARD}>
             <h2 className="font-serif text-2xl font-semibold text-dark-gray">Oppdraget er fullført</h2>
-            {order.cleaner_payout_ore !== null && payoutDue && (
+            {order.returned_unwashed ? (
               <p className="mt-1 text-medium-gray">
-                Du får{' '}
-                <span className="font-semibold tabular-nums text-dark-gray">
-                  {formatKrExact(order.cleaner_payout_ore)}
-                </span>{' '}
-                for dette oppdraget, utbetalt innen {Number(payoutDue.slice(8, 10))}.{' '}
-                {monthLabel(payoutDue.slice(0, 7))}.
+                Tøyet ble levert tilbake uvasket. Oppdraget gir ingen utbetaling.
               </p>
+            ) : (
+              order.cleaner_payout_ore !== null &&
+              payoutDue && (
+                <p className="mt-1 text-medium-gray">
+                  Du får{' '}
+                  <span className="font-semibold tabular-nums text-dark-gray">
+                    {formatKrExact(order.cleaner_payout_ore)}
+                  </span>{' '}
+                  for dette oppdraget, utbetalt innen {Number(payoutDue.slice(8, 10))}.{' '}
+                  {monthLabel(payoutDue.slice(0, 7))}.
+                </p>
+              )
             )}
           </section>
         )}

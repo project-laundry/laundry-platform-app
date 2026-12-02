@@ -10,14 +10,19 @@ import {
   calculateOrderPrice,
   getEmptyIroningDetails,
   ironingDetailsError,
+  isPriceAboveEstimate,
   offeredIroningDetails,
   type IroningDetails,
 } from '@/lib/config/pricing';
 import { WASH_NOTE_MAX_LENGTH } from '@/lib/config/washing';
 import { addOrderEvent } from '@/lib/database/order-events';
 import { updateOrderStatusGuarded } from '@/lib/database/orders';
-import { sendWashCountedEmail } from '@/lib/services/customer-emails';
-import type { Order } from '@/types/database';
+import {
+  sendPriceApprovalRequestEmail,
+  sendWashCountedEmail,
+} from '@/lib/services/customer-emails';
+import { ADMIN_COUNT_STATUSES, CLEANER_COUNT_STATUSES } from '@/lib/utils/order-status';
+import type { Order, OrderStatus } from '@/types/database';
 
 /** What the cleaner (or an admin on the cleaner's behalf) registers at the count. */
 export interface WashCountInput {
@@ -34,7 +39,14 @@ export interface WashFlowActor {
   userId: string;
 }
 
-export type WashCountOrder = Pick<Order, 'id' | 'status' | 'needs_ironing' | 'promo'>;
+export type WashCountOrder = Pick<
+  Order,
+  'id' | 'status' | 'needs_ironing' | 'promo' | 'customer_estimate'
+>;
+
+/** Shown by both count forms and returned by submitWashCount when the note is missing. */
+export const PRICE_ABOVE_ESTIMATE_NOTE_ERROR =
+  'Prisen er høyere enn kundens estimat. Skriv et notat til kunden om hvorfor — kunden må godkjenne prisen.';
 
 export interface WashFlowResult {
   success: boolean;
@@ -44,11 +56,21 @@ export interface WashFlowResult {
 /**
  * The wash count: validates the input, prices the order with the one formula
  * (calculateOrderPrice → applyPromoDiscount with the order's locked promo
- * snapshot → cleaner_payout_ore from the FULL price), and moves the order
- * `picked_up → ready_to_wash` in ONE guarded write that also stores the count
- * and the price. After that write: the wash_counted event, then the customer
- * e-mail «Vasken er talt opp». Both run only when the write returned a row, so
- * a double tap never sends twice (the second call fails the from-status guard).
+ * snapshot → cleaner_payout_ore from the FULL price), and moves the order in
+ * ONE guarded write that also stores the count and the price:
+ *
+ * - price not above the customer's estimate (isPriceAboveEstimate), or no
+ *   estimate → `ready_to_wash`, and the customer e-mail «Vasken er talt opp»;
+ * - price above the estimate → the note is REQUIRED, the order goes to
+ *   `awaiting_price_approval`, and the customer gets the approval request
+ *   instead.
+ *
+ * The cleaner may count from CLEANER_COUNT_STATUSES (right after pickup, and
+ * again after the customer declined), an admin from ADMIN_COUNT_STATUSES
+ * (also while the price waits for the customer). The from-status of the
+ * guarded write is the status the caller read, so a double tap or a customer
+ * answer in between fails the guard and nothing is sent twice. The
+ * wash_counted event and the e-mail run only after the write returned a row.
  *
  * Ironing is priced only when the customer ordered it and only for the groups
  * on offer — whatever the caller sent.
@@ -58,8 +80,15 @@ export async function submitWashCount(
   input: WashCountInput,
   actor: WashFlowActor
 ): Promise<WashFlowResult> {
-  if (order.status !== 'picked_up') {
-    return { success: false, error: 'Vasken kan bare telles opp rett etter henting — last siden på nytt' };
+  const countable = actor.role === 'admin' ? ADMIN_COUNT_STATUSES : CLEANER_COUNT_STATUSES;
+  if (!countable.includes(order.status)) {
+    return {
+      success: false,
+      error:
+        order.status === 'awaiting_price_approval'
+          ? 'Prisen venter på svar fra kunden — opptellingen kan ikke endres nå'
+          : 'Vasken kan bare telles opp rett etter henting — last siden på nytt',
+    };
   }
 
   if (!Number.isFinite(input.wash_loads) || input.wash_loads < 0) {
@@ -98,7 +127,17 @@ export async function submitWashCount(
   const price = calculateOrderPrice({ wash_loads: input.wash_loads, ironing_details: ironingDetails });
   const { total_cost_ore, promo } = applyPromoDiscount(price.total_ore, order.promo);
 
-  const updated = await updateOrderStatusGuarded(order.id, 'picked_up', 'ready_to_wash', {
+  // The approval rule compares the FULL price (before promo) with the estimate.
+  const needsApproval = isPriceAboveEstimate(
+    price.total_ore,
+    order.customer_estimate?.estimated_total_ore
+  );
+  if (needsApproval && note === '') {
+    return { success: false, error: PRICE_ABOVE_ESTIMATE_NOTE_ERROR };
+  }
+
+  const toStatus: OrderStatus = needsApproval ? 'awaiting_price_approval' : 'ready_to_wash';
+  const updated = await updateOrderStatusGuarded(order.id, order.status, toStatus, {
     wash_loads: input.wash_loads,
     ironing_details: ironingDetails,
     total_cost_ore,
@@ -124,12 +163,16 @@ export async function submitWashCount(
       discount_ore: promo?.discount_ore ?? 0,
       total_cost_ore,
       note: note || null,
-      needs_approval: false,
+      needs_approval: needsApproval,
     },
   });
 
-  // Never throws (lib/services/customer-emails.ts).
-  await sendWashCountedEmail(order.id, event?.id ?? null);
+  // Never throw (lib/services/customer-emails.ts). Exactly one of the two.
+  if (needsApproval) {
+    await sendPriceApprovalRequestEmail(order.id, event?.id ?? null);
+  } else {
+    await sendWashCountedEmail(order.id, event?.id ?? null);
+  }
 
   return { success: true };
 }

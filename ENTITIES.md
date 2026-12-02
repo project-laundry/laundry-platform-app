@@ -377,12 +377,12 @@
     - **Note:** Used during reassignment to prevent offering order to same cleaner again
   - `assigned_at` (timestamp, nullable) - Cleaner assignment timestamp
   - `picked_up_at` (timestamp, nullable) - Actual pickup timestamp
-  - `awaiting_price_approval_at` (timestamp, nullable) - When the price started waiting for the customer's approval (not entered yet)
-  - `price_declined_at` (timestamp, nullable) - When the customer declined the price (not entered yet)
+  - `awaiting_price_approval_at` (timestamp, nullable) - When the price started waiting for the customer's approval (re-stamped by a new count that is still above the estimate; the daily reminder reads it)
+  - `price_declined_at` (timestamp, nullable) - When the customer declined the price with a message
   - `ready_to_wash_at` (timestamp, nullable) - When the wash was counted and priced
   - `in_cleaning_at` (timestamp, nullable) - When the cleaner started the wash
   - `in_ironing_at` (timestamp, nullable) - When the ironing started (not entered yet)
-  - `returned_unwashed` (boolean, default false) - The laundry is delivered back unwashed because the customer declined the price (not set yet)
+  - `returned_unwashed` (boolean, default false) - The laundry is delivered back unwashed because the customer declined the price. Set in the same write that moves the order to `ready_for_delivery` with `wash_loads` 0, `total_cost_ore` 0 and `cleaner_payout_ore` 0; such an order is never charged, paid out or evaluated
   - `ready_for_delivery_at` (timestamp, nullable) - When cleaner marked laundry as ready. Each status timestamp is stamped on entry; when a status is entered again the latest entry wins.
   - `out_for_delivery_at` (timestamp, nullable) - When a driver collected from the cleaner (dormant driver flow only)
   - `completed_at` (timestamp, nullable) - Order completion timestamp
@@ -689,8 +689,8 @@
 - `pending_assignment` - Waiting for cleaner assignment (edge case: no available cleaners)
 - `pickup_scheduled` - Cleaner assigned and pickup scheduled
 - `picked_up` - Laundry picked up, at the cleaner, not counted yet
-- `awaiting_price_approval` - Counted; the price is above the customer's estimate and waits for the customer (not entered yet)
-- `price_declined` - The customer declined the price with a message (not entered yet)
+- `awaiting_price_approval` - Counted; the price is above the customer's estimate and waits for the customer's answer
+- `price_declined` - The customer declined the price with a message; the cleaner counts again or returns the laundry unwashed
 - `ready_to_wash` - Counted and priced, the wash is not started
 - `in_cleaning` - Being washed
 - `in_ironing` - Washed, being ironed (not entered yet)

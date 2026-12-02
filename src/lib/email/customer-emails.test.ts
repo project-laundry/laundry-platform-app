@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { OrderForCustomerEmail } from '@/lib/database/orders';
-import { buildCleanerConfirmedEmail, buildOrderCancelledEmail, buildPickupRescheduledEmail, buildOrderConfirmationEmail, buildOrderPickedUpEmail, buildPickupReminderEmail, buildPaymentFailedEmail, buildOrderDeliveredEmail, buildEvaluationRequestEmail, buildPriceReceiptEmail, buildWashCountedEmail, formatKrExact, formatLongDate } from './customer-emails';
+import { deliveryEmailSentence } from '@/lib/config/delivery';
+import { buildCleanerConfirmedEmail, buildOrderCancelledEmail, buildPickupRescheduledEmail, buildOrderConfirmationEmail, buildOrderPickedUpEmail, buildPickupReminderEmail, buildPaymentFailedEmail, buildOrderDeliveredEmail, buildEvaluationRequestEmail, buildPriceReceiptEmail, buildWashCountedEmail, buildPriceApprovalEmail, buildReturnedUnwashedEmail, formatKrExact, formatLongDate } from './customer-emails';
 
 const OPTIONS = { appUrl: 'https://nooracare.no/' };
 
@@ -306,6 +307,96 @@ describe('buildWashCountedEmail', () => {
   });
 });
 
+describe('buildPriceApprovalEmail', () => {
+  /** PRICED_ORDER: full price 720,30 kr against an estimate of 589,30 kr; WELCOME 20 % → 576,24 kr. */
+  const WAITING_ORDER: OrderForCustomerEmail = { ...PRICED_ORDER, status: 'awaiting_price_approval' };
+
+  it('asks for approval with the note, the price lines, the estimate and a link to the order page', () => {
+    const { subject, text, html } = buildPriceApprovalEmail(WAITING_ORDER, OPTIONS);
+
+    expect(subject).toBe('Godkjenn prisen for bestilling #ABC123 – 576,24 kr');
+    expect(text).toContain('Hei Kari!');
+    expect(text).toContain('prisen ble høyere enn estimatet ditt. Vasken starter ikke før du har svart.');
+    expect(text).toContain('Fra renseren: «Mye sengetøy, delt i to maskiner»');
+    expect(text).toContain('Vask – 2 maskiner à 299 kr: 598 kr');
+    expect(text).toContain('Rabatt (WELCOME): −144,06 kr');
+    expect(text).toContain('Totalt: 576,24 kr');
+    expect(text).toContain('Estimatet ditt: ca. 589 kr');
+    expect(text).toContain('velg «Godkjenn» eller «Avslå»');
+    expect(text).toContain('få tøyet levert tilbake uvasket uten å betale noe');
+    expect(text).toContain('trekkes 576,24 kr via Vipps-avtalen din når tøyet er ferdig vasket');
+    expect(text).toContain('Du får en påminnelse hver dag til du har svart.');
+    expect(text).toContain('Se prisen og svar: https://nooracare.no/orders/details/ord-1');
+    expect(html).toContain('Godkjenn prisen før vasken starter');
+  });
+
+  it('the reminder opens differently, keeps the price and promises no further reminder', () => {
+    const { subject, text, html } = buildPriceApprovalEmail(WAITING_ORDER, OPTIONS, 'reminder');
+
+    expect(subject).toBe('Påminnelse: prisen for bestilling #ABC123 venter på svaret ditt');
+    expect(text).toContain('Vi venter fortsatt på svaret ditt.');
+    expect(text).toContain('Fra renseren: «Mye sengetøy, delt i to maskiner»');
+    expect(text).toContain('Totalt: 576,24 kr');
+    expect(text).not.toContain('Du får en påminnelse hver dag');
+    expect(text).toContain('Se prisen og svar: https://nooracare.no/orders/details/ord-1');
+    expect(html).toContain('Prisen venter på svaret ditt');
+  });
+
+  it('leaves out the note line without a note and the estimate row without an estimate', () => {
+    const { text } = buildPriceApprovalEmail(
+      { ...WAITING_ORDER, pricing_notes: '  ', customer_estimate: null },
+      OPTIONS
+    );
+
+    expect(text).not.toContain('Fra renseren');
+    expect(text).not.toContain('Estimatet ditt');
+  });
+
+  it('says nothing is drawn when the discount covers the whole price', () => {
+    const { text } = buildPriceApprovalEmail(
+      { ...WAITING_ORDER, total_cost_ore: 0, promo: { ...WELCOME_PROMO, discount_value: 100, discount_ore: 72030 } },
+      OPTIONS
+    );
+
+    expect(text).toContain('dekker rabatten hele beløpet');
+    expect(text).not.toContain('trekkes 0 kr');
+  });
+});
+
+describe('buildReturnedUnwashedEmail', () => {
+  const RETURNED_ORDER: OrderForCustomerEmail = {
+    ...PRICED_ORDER,
+    status: 'ready_for_delivery',
+    wash_loads: 0,
+    total_cost_ore: 0,
+    cleaner_payout_ore: 0,
+    returned_unwashed: true,
+  };
+
+  it('says the laundry comes back unwashed, that nothing is charged, and where it is delivered', () => {
+    const { subject, text, html } = buildReturnedUnwashedEmail(RETURNED_ORDER, OPTIONS);
+
+    expect(subject).toBe('Tøyet leveres tilbake uvasket – bestilling #ABC123');
+    expect(text).toContain('Hei Kari!');
+    expect(text).toContain('Tøyet ditt for bestilling #ABC123 blir levert tilbake uvasket.');
+    expect(text).toContain('Du betaler ingenting for denne bestillingen');
+    expect(text).toContain('Renseren leverer tøyet tilbake til Storgata 1, 0150 Oslo.');
+    expect(text).toContain('Se bestillingen: https://nooracare.no/orders/details/ord-1');
+    expect(text).not.toContain('Mye sengetøy');
+    expect(text).not.toContain('576,24');
+    expect(html).toContain('Tøyet leveres tilbake uvasket');
+  });
+
+  it("adds the customer's choice for delivery when nobody is home", () => {
+    const { text } = buildReturnedUnwashedEmail(
+      { ...RETURNED_ORDER, delivery_if_absent: 'leave_at_door' },
+      OPTIONS
+    );
+
+    expect(text).toContain(deliveryEmailSentence('leave_at_door'));
+  });
+});
+
 describe('buildPriceReceiptEmail', () => {
   const CHANGE_NOTE = 'Vil du endre dette? Det kan du gjøre på bestillingssiden frem til tøyet er levert.';
 
@@ -454,6 +545,17 @@ describe('buildOrderDeliveredEmail', () => {
     expect(text).toContain('Se bestillingen: https://nooracare.no/orders/details/ord-1');
     expect(html).toContain('<h1');
     expect(html).toContain('href="https://nooracare.no/orders/details/ord-1"');
+  });
+
+  it('says the laundry was delivered back unwashed for a returned order', () => {
+    const { text } = buildOrderDeliveredEmail(
+      { ...DELIVERED_ORDER, wash_loads: 0, total_cost_ore: 0, returned_unwashed: true },
+      [],
+      OPTIONS
+    );
+
+    expect(text).toContain('Tøyet ditt er levert tilbake uvasket, og bestilling #ABC123 er avsluttet.');
+    expect(text).not.toContain('er fullført');
   });
 
   it('says the amount will be charged while the Vipps charge is still pending', () => {
