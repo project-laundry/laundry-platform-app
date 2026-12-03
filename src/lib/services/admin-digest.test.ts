@@ -16,6 +16,7 @@ const emptyAttention: AdminAttention = {
   ordersNotCharged: [],
   subscriptionsWithoutOrder: [],
   agreementsWithoutOrder: [],
+  cleanersWithoutEquipmentCheck: [],
 };
 
 const order: AttentionOrder = {
@@ -178,5 +179,22 @@ describe('buildAdminDigest', () => {
     expect(text).toContain(
       'HENTET, IKKE STARTET VASK (OVER 24 TIMER) (?)\n!! Kunne ikke hente denne listen – sjekk /admin'
     );
+  });
+
+  it('lists cleaners without a valid equipment check and counts them as problems', () => {
+    const { subject, text } = buildAdminDigest(
+      {
+        ...emptyAttention,
+        cleanersWithoutEquipmentCheck: [
+          { id: 'cl-1', display_name: 'Ola', base_city: 'Bergen', active_orders: 2, issue: 'Ingen kontroll gjort' },
+        ],
+      },
+      { appUrl: 'https://nooracare.no/', now: NOW }
+    );
+
+    expect(subject).toContain('1 å følge opp');
+    expect(text).toContain('UTSTYRSKONTROLL MANGLER – FÅR IKKE NYE OPPDRAG (1)');
+    expect(text).toContain('- Ola · Bergen · Ingen kontroll gjort · 2 aktive oppdrag');
+    expect(text).toContain('https://nooracare.no/admin/cleaners/cl-1');
   });
 });

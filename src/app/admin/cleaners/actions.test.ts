@@ -8,6 +8,13 @@ vi.mock('@/lib/database/cleaners', () => ({
   setCleanerVerificationStatus: vi.fn(),
   updateCleanerProfile: vi.fn(),
 }));
+vi.mock('@/lib/database/equipment-checks', () => ({
+  getLatestEquipmentChecks: vi.fn(),
+  rejectEquipmentCheck: vi.fn(),
+}));
+vi.mock('@/lib/services/staff-emails', () => ({
+  sendCleanerEquipmentCheckRejectedEmail: vi.fn(),
+}));
 
 import { revalidatePath } from 'next/cache';
 import { assertRole } from '@/lib/auth/require-role';
@@ -16,8 +23,11 @@ import {
   setCleanerVerificationStatus,
   updateCleanerProfile,
 } from '@/lib/database/cleaners';
+import { getLatestEquipmentChecks, rejectEquipmentCheck } from '@/lib/database/equipment-checks';
+import { sendCleanerEquipmentCheckRejectedEmail } from '@/lib/services/staff-emails';
 import {
   rejectCleanerAction,
+  rejectEquipmentCheckAction,
   setCleanerAcceptingOrdersAction,
   setCleanerActivationAction,
 } from './actions';
@@ -30,6 +40,8 @@ beforeEach(() => {
   m(setCleanerVerificationStatus).mockResolvedValue({ id: 'cl-1' });
   m(updateCleanerProfile).mockResolvedValue({ id: 'cl-1' });
   m(rejectCleaner).mockResolvedValue({ id: 'cl-1' });
+  m(getLatestEquipmentChecks).mockResolvedValue(new Map([['cl-1', { id: 'chk-2' }]]));
+  m(rejectEquipmentCheck).mockResolvedValue({ id: 'chk-2' });
 });
 
 describe('setCleanerActivationAction', () => {
@@ -152,5 +164,43 @@ describe('rejectCleanerAction', () => {
 
     expect(result).toEqual({ success: false, error: 'Kunne ikke avvise renseren' });
     expect(revalidatePath).not.toHaveBeenCalled();
+  });
+});
+
+describe('rejectEquipmentCheckAction', () => {
+  it('rejects the newest check with the trimmed reason and e-mails the cleaner', async () => {
+    const result = await rejectEquipmentCheckAction('cl-1', 'chk-2', '  Filteret synes ikke  ');
+
+    expect(result).toEqual({ success: true });
+    expect(rejectEquipmentCheck).toHaveBeenCalledWith('chk-2', 'cl-1', 'Filteret synes ikke');
+    expect(sendCleanerEquipmentCheckRejectedEmail).toHaveBeenCalledWith('chk-2');
+    expect(revalidatePath).toHaveBeenCalledWith('/admin/cleaners/cl-1');
+  });
+
+  it('refuses a caller who is not an admin', async () => {
+    m(assertRole).mockResolvedValue({ auth: null, error: 'Ingen tilgang' });
+
+    expect((await rejectEquipmentCheckAction('cl-1', 'chk-2', 'Grunn')).success).toBe(false);
+    expect(rejectEquipmentCheck).not.toHaveBeenCalled();
+  });
+
+  it('requires a reason of at most 500 characters', async () => {
+    expect((await rejectEquipmentCheckAction('cl-1', 'chk-2', '   ')).success).toBe(false);
+    expect((await rejectEquipmentCheckAction('cl-1', 'chk-2', 'a'.repeat(501))).success).toBe(false);
+    expect(rejectEquipmentCheck).not.toHaveBeenCalled();
+  });
+
+  it('refuses a check that is not the newest one', async () => {
+    const result = await rejectEquipmentCheckAction('cl-1', 'chk-1', 'Grunn');
+
+    expect(result.success).toBe(false);
+    expect(rejectEquipmentCheck).not.toHaveBeenCalled();
+  });
+
+  it('sends no e-mail when the write changed nothing', async () => {
+    m(rejectEquipmentCheck).mockResolvedValue(null);
+
+    expect((await rejectEquipmentCheckAction('cl-1', 'chk-2', 'Grunn')).success).toBe(false);
+    expect(sendCleanerEquipmentCheckRejectedEmail).not.toHaveBeenCalled();
   });
 });

@@ -11,11 +11,14 @@ import {
 import { geocodeAddress } from "@/lib/maps/geocoding";
 import { sendAdminNewCleanerEmail } from "@/lib/services/staff-emails";
 import {
-  MAX_IMAGE_BASE64_LENGTH,
   recognizeWashingMachine,
-  type MachineImageMediaType,
   type MachineRecognitionResult,
 } from "@/lib/ai/machine-recognition";
+import {
+  equipmentPhotoExists,
+  registrationPhotoPath,
+  uploadEquipmentPhoto,
+} from "@/lib/storage/equipment-photos";
 import { getCityFromPostalCode, serviceAreaText } from "@/lib/config/postal-codes";
 import {
   bankAccountError,
@@ -69,38 +72,45 @@ export async function checkTaxIdAvailabilityAction(input: {
   return { taken: await isTaxIdTaken(taxId) };
 }
 
-const ALLOWED_IMAGE_TYPES: readonly MachineImageMediaType[] = ["image/jpeg", "image/png", "image/webp"];
-const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/;
+export interface SaveMachinePhotoResult {
+  /** True when the photo is stored. The step cannot be completed without it. */
+  saved: boolean;
+  recognition: MachineRecognitionResult;
+}
 
 /**
- * Step-3 helper: ask Claude what washing machine is in the photo so the
- * equipment form can pre-fill brand/model, capacity, year and condition.
- * The cleaner can edit every suggested value; the photo is not stored.
- * Cleaner-only — the (steps) layout guarantees the caller is a signed-in
- * cleaner without a profile. A failed role guard, a bad media type or an
- * oversized/invalid payload reports "unavailable": the form shows a short
- * message and the cleaner fills the fields manually.
+ * Step-3 photo: store the picture of the washing machine (required — the
+ * admin sees it when approving the application) and ask Claude what machine
+ * it shows so the form can pre-fill brand/model, capacity, year and condition.
+ * The photo is stored at a fixed path per user, so a new photo replaces the
+ * previous one. Cleaner-only. A failed role guard, an invalid payload, a
+ * rate-limited caller or a failed upload reports `saved: false` and skips the
+ * recognition; a stored photo that Claude cannot read is still saved.
  */
-export async function recognizeMachineAction(input: {
+export async function saveMachinePhotoAction(input: {
   imageBase64: string;
-  mediaType: MachineImageMediaType;
-}): Promise<MachineRecognitionResult> {
-  const { error } = await assertRole(["cleaner"]);
-  if (error) {
-    return { status: "unavailable" };
+}): Promise<SaveMachinePhotoResult> {
+  const notSaved: SaveMachinePhotoResult = { saved: false, recognition: { status: "unavailable" } };
+
+  const { auth, error } = await assertRole(["cleaner"]);
+  if (error || !auth) {
+    return notSaved;
+  }
+
+  if (await isRateLimited("equipment-photo", auth.authUserId, { limit: 40, windowSeconds: 600 })) {
+    return notSaved;
   }
 
   const data = input.imageBase64 ?? "";
-  if (
-    !ALLOWED_IMAGE_TYPES.includes(input.mediaType) ||
-    data.length === 0 ||
-    data.length > MAX_IMAGE_BASE64_LENGTH ||
-    !BASE64_PATTERN.test(data)
-  ) {
-    return { status: "unavailable" };
+  const saved = await uploadEquipmentPhoto(registrationPhotoPath(auth.authUserId), data);
+  if (!saved) {
+    return notSaved;
   }
 
-  return recognizeWashingMachine({ data, mediaType: input.mediaType });
+  return {
+    saved: true,
+    recognition: await recognizeWashingMachine({ data, mediaType: "image/jpeg" }),
+  };
 }
 
 /**
@@ -112,7 +122,7 @@ export async function recognizeMachineAction(input: {
  * 2. Validate + normalise the submitted data (never trust the client)
  * 3. Check if user already has a cleaner profile, and that the tax id is
  *    not already on another cleaner (step 1 checks this too; this is the
- *    fallback for stale session data)
+ *    fallback for stale session data), and that the machine photo is stored
  * 4. Geocode the base address, create the cleaner record
  *
  * Note: User role is set to 'cleaner' during signup via the handle_new_user() trigger,
@@ -185,6 +195,9 @@ export async function createCleanerProfileAction(
     if (!data.machineCondition) {
       return { success: false, error: "Velg tilstand på vaskemaskinen" };
     }
+    if (typeof data.hasDryer !== "boolean") {
+      return { success: false, error: "Svar på om du har tørketrommel" };
+    }
 
     // Step 4 asks for pickup weekdays (default Mon–Fri). Rebuild key-by-key so
     // nothing but real booleans reaches the jsonb column, and require at least
@@ -207,6 +220,16 @@ export async function createCleanerProfileAction(
     // may reach here with stale session data.
     if (await isTaxIdTaken(taxId)) {
       return { success: false, error: taxIdTakenMessage(data.businessType) };
+    }
+
+    // The machine photo is required. The flag in the client's data is not
+    // trusted — the photo must be in the bucket at this user's fixed path.
+    const machinePhotoPath = registrationPhotoPath(user.id);
+    if ((await equipmentPhotoExists(machinePhotoPath)) !== true) {
+      return {
+        success: false,
+        error: "Ta et bilde av vaskemaskinen på steg 3 før du sender inn søknaden",
+      };
     }
 
     // 4. Geocode the base address so the cleaner has coordinates for route
@@ -240,6 +263,8 @@ export async function createCleanerProfileAction(
       machine_capacity_kg: machineCapacityKg,
       machine_year: machineYear,
       machine_condition: data.machineCondition,
+      has_dryer: data.hasDryer,
+      machine_photo_path: machinePhotoPath,
       weekly_schedule: weeklySchedule,
     });
 

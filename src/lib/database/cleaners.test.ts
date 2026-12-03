@@ -2,9 +2,16 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import type { Mock } from 'vitest';
 
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn() }));
+vi.mock('@/lib/database/equipment-checks', () => ({ getLatestEquipmentChecks: vi.fn() }));
 
 import { createAdminClient } from '@/lib/supabase/admin';
-import { rejectCleaner, selectCleanerWithLeastWorkload, setCleanerVerificationStatus } from './cleaners';
+import { getLatestEquipmentChecks } from '@/lib/database/equipment-checks';
+import {
+  getAvailableCleanersForCity,
+  rejectCleaner,
+  selectCleanerWithLeastWorkload,
+  setCleanerVerificationStatus,
+} from './cleaners';
 import type { Cleaner } from '@/types/database';
 
 const m = (fn: unknown) => fn as Mock;
@@ -113,5 +120,40 @@ describe('setCleanerVerificationStatus / rejectCleaner', () => {
 
     expect(await rejectCleaner('cl-1', 'x')).toBeNull();
     expect(await setCleanerVerificationStatus('cl-1', 'approved')).toBeNull();
+  });
+});
+
+describe('getAvailableCleanersForCity — equipment check gate', () => {
+  const ilike = vi.fn();
+  const chain: Record<string, unknown> = { ilike };
+  chain.select = vi.fn(() => chain);
+  chain.eq = vi.fn(() => chain);
+
+  const fresh = () => ({
+    submitted_at: new Date().toISOString(),
+    rejected_at: null,
+    rejection_reason: null,
+  });
+  const row = (id: string) => ({ id, approved_at: null, machine_photo_path: null });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    m(createAdminClient).mockReturnValue({ from: vi.fn(() => chain) });
+    ilike.mockResolvedValue({ data: [row('a'), row('b')], error: null });
+  });
+
+  it('returns only the cleaners with a valid equipment check', async () => {
+    m(getLatestEquipmentChecks).mockResolvedValue(new Map([['a', fresh()]]));
+
+    const result = await getAvailableCleanersForCity('Bergen');
+
+    expect(getLatestEquipmentChecks).toHaveBeenCalledWith(['a', 'b']);
+    expect(result.map((c) => c.id)).toEqual(['a']);
+  });
+
+  it('returns nobody when the checks cannot be read', async () => {
+    m(getLatestEquipmentChecks).mockResolvedValue(null);
+
+    expect(await getAvailableCleanersForCity('Bergen')).toEqual([]);
   });
 });

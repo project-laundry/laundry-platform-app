@@ -24,6 +24,12 @@ import {
   stalePendingCutoffIso,
 } from '@/lib/utils/payment-status';
 import type { OrderStatus, Payment, PaymentStatus, SubscriptionFrequency } from '@/types/database';
+import {
+  getCleanersWithoutValidEquipmentCheck,
+  type AttentionEquipmentCleaner,
+} from '@/lib/database/equipment-checks';
+
+export type { AttentionEquipmentCleaner };
 
 /** A `ready_for_delivery` order older than this is flagged as sitting too long. */
 export const READY_TOO_LONG_DAYS = 2;
@@ -170,6 +176,8 @@ export interface AdminAttention {
   ordersNotCharged: AttentionUnchargedOrder[] | null;
   subscriptionsWithoutOrder: AttentionSubscription[] | null;
   agreementsWithoutOrder: AttentionAgreement[] | null;
+  /** Approved cleaners without a valid equipment check who accept orders or hold active ones. */
+  cleanersWithoutEquipmentCheck: AttentionEquipmentCleaner[] | null;
 }
 
 function rows<T>(result: { data: unknown; error: unknown }, label: string): T[] | null {
@@ -234,7 +242,7 @@ function unpaidAfterCancelledCharge(cancelled: CancelledPaymentRow[], now: Date)
 }
 
 /**
- * Runs the eleven queries in parallel. The order of the array below is fixed
+ * Runs the eleven queries (and the equipment check list) in parallel. The order of the array below is fixed
  * and the unit test depends on it (it feeds results back in this order).
  */
 export async function getAdminAttention(now: Date = new Date()): Promise<AdminAttention> {
@@ -258,6 +266,7 @@ export async function getAdminAttention(now: Date = new Date()): Promise<AdminAt
     cancelledPayments,
     unchargedOrders,
     preWashStuck,
+    cleanersWithoutEquipmentCheck,
   ] = await Promise.all([
     // 1. Pickups due today, not yet picked up.
     supabase
@@ -354,6 +363,9 @@ export async function getAdminAttention(now: Date = new Date()): Promise<AdminAt
       .lt('picked_up_at', preWashCutoff)
       .order('picked_up_at', { ascending: true })
       .limit(LIST_LIMIT),
+    // 12. Not a query of this file: lib/database/equipment-checks.ts reads the
+    //     cleaners, their newest checks and their active orders.
+    getCleanersWithoutValidEquipmentCheck(now),
   ]);
 
   const subscriptionRows = rows<AttentionSubscription>(subscriptions, 'subscriptions');
@@ -396,5 +408,6 @@ export async function getAdminAttention(now: Date = new Date()): Promise<AdminAt
       subscriptionRows === null ? null : subscriptionRows.filter((s) => s.orders.length === 0),
     agreementsWithoutOrder:
       agreementRows === null ? null : agreementRows.filter((a) => a.orders.length === 0),
+    cleanersWithoutEquipmentCheck,
   };
 }

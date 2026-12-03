@@ -2,6 +2,7 @@ import Link from 'next/link';
 import {
   AlertCircle,
   CalendarDays,
+  ClipboardCheck,
   ClipboardList,
   Clock,
   CreditCard,
@@ -176,6 +177,21 @@ export default async function AdminOverviewPage() {
           ),
         ];
 
+  const equipmentRows = mapRows(
+    attention.cleanersWithoutEquipmentCheck,
+    (cleaner): AttentionRow => ({
+      key: `equipment-${cleaner.id}`,
+      href: `/admin/cleaners/${cleaner.id}`,
+      title: cleaner.display_name,
+      subtitle: `${cleaner.base_city} · ${cleaner.issue} · får ikke nye oppdrag`,
+      meta:
+        cleaner.active_orders === 0
+          ? 'Ingen aktive oppdrag'
+          : `${cleaner.active_orders} aktive oppdrag`,
+      metaTone: cleaner.active_orders === 0 ? 'neutral' : 'warning',
+    })
+  );
+
   return (
     <div className="animate-in fade-in slide-in-from-bottom-3 duration-500">
       <p className="text-sm font-medium uppercase tracking-[0.18em] text-sea-green">Admin</p>
@@ -244,6 +260,13 @@ export default async function AdminOverviewPage() {
           tone="warning"
           rows={pendingRows}
           emptyText="Alle ordre har en renser."
+        />
+        <AttentionSection
+          title="Utstyrskontroll mangler"
+          icon={ClipboardCheck}
+          tone="warning"
+          rows={equipmentRows}
+          emptyText="Alle aktive rensere har gyldig utstyrskontroll."
         />
         <AttentionSection
           title="Betalinger å følge opp"

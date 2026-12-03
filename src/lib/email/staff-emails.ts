@@ -1,5 +1,5 @@
 // Staff e-mail builders — pure (no I/O), unit tested. «Nytt oppdrag» to the
-// cleaner uses the same block list and HTML wrapper as the customer e-mails
+// cleaner, the equipment check reminders and the rejected-check e-mail use the same block list and HTML wrapper as the customer e-mails
 // (lib/email/customer-emails.ts); the admin alerts are plain text like
 // the daily digest. Sending lives in lib/services/staff-emails.ts.
 //
@@ -10,6 +10,12 @@ import { PICKUP_TIME_RANGE } from '@/lib/config/pickup-times';
 import { formatKrExact } from '@/lib/config/pricing';
 import type { OrderForStaffEmail } from '@/lib/database/orders';
 import type { CleanerBusinessType } from '@/types/database';
+import {
+  EQUIPMENT_CHECK_INTERVAL_DAYS,
+  EQUIPMENT_CHECK_PATH,
+  equipmentCheckPhotos,
+  equipmentCheckTasks,
+} from '@/lib/config/equipment-check';
 import {
   baseUrl,
   button,
@@ -243,6 +249,79 @@ export function buildCleanerPriceDeclinedEmail(
   return finish(
     `Kunden avslo prisen – ordre #${order.order_number}`,
     'Kunden avslo prisen',
+    blocks,
+    options
+  );
+}
+
+/**
+ * «Utstyrskontroll» — the two reminders of the equipment check cron.
+ * 'soon' goes out a few days before the check expires, 'due' on the expiry
+ * day. Both list every task and photo so the cleaner can do the work from the
+ * e-mail and only open the page to send it in.
+ */
+export function buildCleanerEquipmentCheckReminderEmail(
+  details: { fullName: string; kind: 'soon' | 'due'; dueDate: string; hasDryer: boolean },
+  options: CustomerEmailOptions
+): CustomerEmail {
+  const firstName = details.fullName.trim().split(/\s+/)[0];
+  const dueDate = formatLongDate(details.dueDate);
+  const isDue = details.kind === 'due';
+
+  const blocks: Block[] = [
+    paragraph(firstName ? `Hei ${firstName}!` : 'Hei!'),
+    paragraph(
+      isDue
+        ? 'Utstyrskontrollen din går ut i dag. Uten en ny kontroll får du ingen nye oppdrag. Oppdrag du allerede har, beholder du.'
+        : `Utstyrskontrollen din går ut ${dueDate}. Send inn en ny før det, så fortsetter du å få oppdrag uten opphold.`
+    ),
+    heading('Dette gjør du'),
+    ...equipmentCheckTasks(details.hasDryer).map((task, index) =>
+      paragraph(`${index + 1}. ${task.label}`)
+    ),
+    heading('Bildene du tar'),
+    ...equipmentCheckPhotos(details.hasDryer).map((photo, index) =>
+      paragraph(`${index + 1}. ${photo.title}: ${photo.hint}`)
+    ),
+    paragraph(
+      `Kontrollen er gyldig i ${EQUIPMENT_CHECK_INTERVAL_DAYS} dager fra du sender den inn.`
+    ),
+    button('Åpne utstyrskontrollen', `${baseUrl(options)}${EQUIPMENT_CHECK_PATH}`),
+    closing(),
+  ];
+
+  return finish(
+    isDue ? 'Utstyrskontrollen går ut i dag' : `Utstyrskontroll innen ${dueDate}`,
+    'Utstyrskontroll',
+    blocks,
+    options
+  );
+}
+
+/**
+ * «Utstyrskontrollen ble ikke godkjent» — sent when an admin rejects the
+ * cleaner's newest check. Carries the admin's reason verbatim.
+ */
+export function buildCleanerEquipmentCheckRejectedEmail(
+  details: { fullName: string; reason: string },
+  options: CustomerEmailOptions
+): CustomerEmail {
+  const firstName = details.fullName.trim().split(/\s+/)[0];
+
+  const blocks: Block[] = [
+    paragraph(firstName ? `Hei ${firstName}!` : 'Hei!'),
+    paragraph(
+      'Vi har sett på den siste utstyrskontrollen din, og den ble ikke godkjent. Du får ingen nye oppdrag før du har sendt inn en ny. Oppdrag du allerede har, beholder du.'
+    ),
+    heading('Begrunnelse'),
+    paragraph(details.reason),
+    button('Send inn ny kontroll', `${baseUrl(options)}${EQUIPMENT_CHECK_PATH}`),
+    closing(),
+  ];
+
+  return finish(
+    'Utstyrskontrollen ble ikke godkjent',
+    'Utstyrskontrollen ble ikke godkjent',
     blocks,
     options
   );

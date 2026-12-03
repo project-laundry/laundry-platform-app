@@ -2,8 +2,12 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import type { Mock } from 'vitest';
 
 vi.mock('@/lib/supabase/admin', () => ({ createAdminClient: vi.fn() }));
+vi.mock('@/lib/database/equipment-checks', () => ({
+  getCleanersWithoutValidEquipmentCheck: vi.fn(async () => []),
+}));
 
 import { createAdminClient } from '@/lib/supabase/admin';
+import { getCleanersWithoutValidEquipmentCheck } from '@/lib/database/equipment-checks';
 import {
   PRE_WASH_STUCK_HOURS,
   UNCHARGED_ORDER_LABEL,
@@ -286,6 +290,18 @@ describe('getAdminAttention', () => {
         customer: { user: { full_name: 'Kari Nordmann' } },
       },
     ]);
+  });
+
+  it('passes the equipment check list through, null when it could not be read', async () => {
+    queue([empty, empty, empty, empty, empty, empty, empty, empty, empty, empty]);
+    m(getCleanersWithoutValidEquipmentCheck).mockResolvedValueOnce([
+      { id: 'cl-1', display_name: 'Ola', base_city: 'Bergen', active_orders: 2, issue: 'Ingen kontroll gjort' },
+    ]);
+    expect((await getAdminAttention(NOW)).cleanersWithoutEquipmentCheck).toHaveLength(1);
+
+    queue([empty, empty, empty, empty, empty, empty, empty, empty, empty, empty]);
+    m(getCleanersWithoutValidEquipmentCheck).mockResolvedValueOnce(null);
+    expect((await getAdminAttention(NOW)).cleanersWithoutEquipmentCheck).toBeNull();
   });
 });
 

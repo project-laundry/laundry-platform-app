@@ -25,6 +25,10 @@ export interface CleanerOnboardingData {
   machineCapacityKg: string;
   machineYear: string;
   machineCondition: CleanerMachineCondition;
+  // True once saveMachinePhotoAction stored the photo. The server never trusts
+  // this flag — createCleanerProfileAction checks the bucket.
+  machinePhotoUploaded: boolean;
+  hasDryer: boolean;
 
   // Step 4: profile + pickup weekdays (defaults to Mon–Fri in the form)
   displayName: string;

@@ -182,7 +182,7 @@ Before launch, `/` and `/bli-renser` collected a waitlist instead of taking orde
 
 ### Cleaner Verification
 
-A cleaner profile is created `pending` by onboarding (`createCleanerProfileAction`). Admins review it on `/admin/cleaners/[cleanerId]`, which shows every onboarding field (tax id and bank account masked behind a reveal), the base address with a map link, the washing machine, pickup weekdays, the application/approval/rejection dates, and the cleaner's orders with their stamped payout. The list at `/admin/cleaners` only links there — there is no approve button without the data in view.
+A cleaner profile is created `pending` by onboarding (`createCleanerProfileAction`). Admins review it on `/admin/cleaners/[cleanerId]`, which shows every onboarding field (tax id and bank account masked behind a reveal), the base address with a map link, the washing machine, the stored photo of the machine from registration, the equipment checks, pickup weekdays, the application/approval/rejection dates, and the cleaner's orders with their stamped payout. The list at `/admin/cleaners` only links there — there is no approve button without the data in view.
 
 Transitions (`src/app/admin/cleaners/actions.ts`):
 
@@ -206,6 +206,7 @@ Assignment happens at subscription creation.
    - `Cleaner.verification_status = 'approved'`
    - `Cleaner.is_accepting_orders = true`
    - `Cleaner.weekly_schedule` includes the pickup weekday
+   - The cleaner's equipment check is valid (see [Equipment Check](#equipment-check))
    - Not in `Order.declined_by_cleaner_ids` (for reassignments)
 
 4. Once matched, all orders generated from this subscription inherit the default cleaner
@@ -222,6 +223,25 @@ Assignment happens at subscription creation.
 4. **Not found:** the order stays `pending_assignment` and every admin immediately gets the «Ordre venter på tildeling» e-mail; an admin assigns a cleaner by hand on the order page
 
 The customer is told nothing in either case. Only an admin assigning a `pending_assignment` order sends the customer the "cleaner confirmed" e-mail. An admin re-assignment between cleaners e-mails the new cleaner («Nytt oppdrag») and nobody else. See [Staff E-mails](#staff-e-mails).
+
+### Equipment Check
+
+**Registration:** onboarding step 3 requires one photo of the washing machine and the answer to «Har du tørketrommel?». The photo is stored and shown to the admin who approves the application.
+
+**Recurring check:** every 14 days (`EQUIPMENT_CHECK_INTERVAL_DAYS`) an approved cleaner cleans the machine, ticks every task and takes the photos on `/dashboard/cleaner/equipment-check`:
+
+- Tasks: empty hot wash; drain filter; detergent drawer; door seal; drum and door glass; machine and folding surfaces; leave door and drawer open; with a dryer also its lint filter.
+- Photos: the machine with the door open; the cleaned drain filter next to its hatch; the detergent drawer pulled out; with a dryer also the lint filter taken out.
+
+**Validity:** only the newest check counts. It is valid for 14 days from submission, at once and without admin approval. For a cleaner who registered with a photo and has no check yet, the approval starts the first 14 days. Cleaners from before the feature have no valid check until they submit one.
+
+**Consequence:** a cleaner without a valid check is skipped by all matching (checkout, bookable weekdays, reschedule, re-assignment, admin assignment). Orders already assigned stay with the cleaner. When no cleaner in a city has a valid check, the city has no bookable pickup days.
+
+**Rejection:** an admin can reject the newest check with a required reason. The cleaner is blocked from that moment until a new check is submitted and gets the reason by e-mail.
+
+**Reminders:** 3 days before the expiry day and on the expiry day, by e-mail, only to approved cleaners who accept orders. A paused cleaner gets nothing and needs a valid check before orders come again.
+
+**Admin follow-up:** the overview section «Utstyrskontroll mangler» and the daily digest list approved cleaners without a valid check who accept orders or hold active orders.
 
 ### Order Number Format
 
@@ -400,6 +420,8 @@ Sent with the same transport and rules as the customer e-mails (a failed send is
 | «Oppdraget er flyttet» | The cleaner who held the order before | The customer moved the pickup to a weekday that cleaner does not work, so the order went to another cleaner | the order number and the pickup date that no longer applies; that there is nothing to do. No address and no customer details |
 | «Ny ordre» | Every admin (same recipients as the daily digest), plain text | Each new first order | order number, city, pickup date, the assigned cleaner or «ingen renser ennå», link to the admin order page |
 | «Ordre venter på tildeling» | Every admin, plain text | A cleaner declined and the order could not be handed to another cleaner automatically | who declined, city, pickup date, how many cleaners have declined, link to the admin order page |
+| «Utstyrskontroll» | The cleaner (approved, accepting orders) | 3 days before the equipment check expires, and on the day it expires | when it expires, every task and photo, that no new orders come without a valid check (existing orders are kept), button to the check page |
+| «Utstyrskontrollen ble ikke godkjent» | The cleaner | An admin rejects the cleaner's newest equipment check | the admin's reason, that no new orders come until a new check is sent in, button to the check page |
 
 ---
 

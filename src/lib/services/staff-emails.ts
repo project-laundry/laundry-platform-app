@@ -13,12 +13,18 @@
 import { COMPANY } from '@/lib/config/company';
 import { getCleanerWithUserById } from '@/lib/database/cleaners';
 import { getOrderForStaffEmail } from '@/lib/database/orders';
+import {
+  getEquipmentCheckById,
+  type EquipmentReminderCleaner,
+} from '@/lib/database/equipment-checks';
 import { sendToAdmins } from '@/lib/email/admin-mail';
 import { CUSTOMER_EMAIL_FROM, sendEmail } from '@/lib/email/send';
 import {
   buildAdminNewCleanerEmail,
   buildAdminNewOrderEmail,
   buildAdminOrderUnassignedEmail,
+  buildCleanerEquipmentCheckRejectedEmail,
+  buildCleanerEquipmentCheckReminderEmail,
   buildCleanerNewOrderEmail,
   buildCleanerOrderMovedEmail,
   buildCleanerPickupRescheduledEmail,
@@ -378,5 +384,84 @@ export async function sendCleanerPriceDeclinedEmail(
     );
   } catch (error) {
     console.error(`[Staff e-mail] Price-declined e-mail for ${orderId} failed:`, error);
+  }
+}
+
+/**
+ * One equipment check reminder to one cleaner — called by
+ * GET /api/cron/equipment-check-reminders. Returns whether the e-mail was
+ * accepted by Resend (or skipped as a test address); never throws.
+ *
+ * Idempotency key: kind + cleaner id + the day the check expires. A new check
+ * moves the expiry day, so the next round has new keys.
+ */
+export async function sendCleanerEquipmentCheckReminderEmail(
+  cleaner: EquipmentReminderCleaner,
+  kind: 'soon' | 'due',
+  dueDate: string
+): Promise<boolean> {
+  try {
+    const url = appUrl();
+    if (!url) return false;
+
+    const idempotencyKey = `equipment-check-${kind}/${cleaner.id}/${dueDate}`;
+    const email = buildCleanerEquipmentCheckReminderEmail(
+      { fullName: cleaner.user.full_name, kind, dueDate, hasDryer: cleaner.has_dryer },
+      { appUrl: url }
+    );
+    const result = await sendEmail({
+      from: CUSTOMER_EMAIL_FROM,
+      to: [cleaner.user.email],
+      replyTo: [COMPANY.email],
+      subject: email.subject,
+      text: email.text,
+      html: email.html,
+      idempotencyKey,
+    });
+    if (result.ok) {
+      console.log(`[Staff e-mail] Sent ${idempotencyKey} to ${cleaner.user.email}`);
+      return true;
+    }
+    console.error(`[Staff e-mail] Not sent ${idempotencyKey} to ${cleaner.user.email}: ${result.error}`);
+    return false;
+  } catch (error) {
+    console.error(`[Staff e-mail] Equipment check reminder for cleaner ${cleaner.id} failed:`, error);
+    return false;
+  }
+}
+
+/**
+ * «Utstyrskontrollen ble ikke godkjent» to the cleaner whose check an admin
+ * just rejected. Called by rejectEquipmentCheckAction after the write. The
+ * check is re-read here, so the reason in the mail is the stored one. Keyed
+ * on the check id (a check can be rejected once). Never throws.
+ */
+export async function sendCleanerEquipmentCheckRejectedEmail(checkId: string): Promise<void> {
+  try {
+    const url = appUrl();
+    if (!url) return;
+
+    const check = await getEquipmentCheckById(checkId);
+    if (!check || !check.rejected_at || !check.rejection_reason) {
+      console.error(`[Staff e-mail] Check ${checkId} is not a rejected check — e-mail skipped`);
+      return;
+    }
+
+    const cleaner = await getCleanerWithUserById(check.cleaner_id);
+    if (!cleaner) {
+      console.error(`[Staff e-mail] Cleaner ${check.cleaner_id} not found — rejected-check e-mail skipped`);
+      return;
+    }
+
+    await deliverToCleaner(
+      cleaner.user.email,
+      buildCleanerEquipmentCheckRejectedEmail(
+        { fullName: cleaner.user.full_name, reason: check.rejection_reason },
+        { appUrl: url }
+      ),
+      `equipment-check-rejected/${check.id}`
+    );
+  } catch (error) {
+    console.error(`[Staff e-mail] Rejected-check e-mail for ${checkId} failed:`, error);
   }
 }

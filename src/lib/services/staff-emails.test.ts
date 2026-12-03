@@ -4,12 +4,15 @@ import type { Mock } from 'vitest';
 vi.mock('@/lib/database/orders', () => ({ getOrderForStaffEmail: vi.fn() }));
 vi.mock('@/lib/database/cleaners', () => ({ getCleanerWithUserById: vi.fn() }));
 vi.mock('@/lib/database/users', () => ({ getUsersByRole: vi.fn() }));
+vi.mock('@/lib/database/equipment-checks', () => ({ getEquipmentCheckById: vi.fn() }));
 vi.mock('@/lib/email/send', () => ({
   sendEmail: vi.fn(),
   CUSTOMER_EMAIL_FROM: 'NooraCare <no-reply@nooracare.no>',
 }));
 vi.mock('@/lib/email/staff-emails', () => ({
   buildCleanerNewOrderEmail: vi.fn(() => ({ subject: 'Nytt oppdrag', text: 'tekst', html: '<p>html</p>' })),
+  buildCleanerEquipmentCheckReminderEmail: vi.fn(() => ({ subject: 'Utstyrskontroll', text: 'tekst', html: '<p>html</p>' })),
+  buildCleanerEquipmentCheckRejectedEmail: vi.fn(() => ({ subject: 'Avvist', text: 'tekst', html: '<p>html</p>' })),
   buildAdminNewCleanerEmail: vi.fn(() => ({ subject: 'Ny renser', text: 'tekst' })),
   buildAdminNewOrderEmail: vi.fn(() => ({ subject: 'Ny ordre', text: 'tekst' })),
   buildAdminOrderUnassignedEmail: vi.fn(() => ({ subject: 'Venter', text: 'tekst' })),
@@ -22,6 +25,7 @@ vi.mock('@/lib/email/staff-emails', () => ({
 import { getOrderForStaffEmail } from '@/lib/database/orders';
 import { getCleanerWithUserById } from '@/lib/database/cleaners';
 import { getUsersByRole } from '@/lib/database/users';
+import { getEquipmentCheckById } from '@/lib/database/equipment-checks';
 import { sendEmail } from '@/lib/email/send';
 import {
   buildAdminNewCleanerEmail,
@@ -37,6 +41,8 @@ import {
   sendAdminNewCleanerEmail,
   sendAdminNewOrderEmail,
   sendAdminOrderUnassignedEmail,
+  sendCleanerEquipmentCheckRejectedEmail,
+  sendCleanerEquipmentCheckReminderEmail,
   sendCleanerNewOrderEmail,
   sendCleanerPickupRescheduledEmails,
   sendCleanerPriceApprovedEmail,
@@ -524,6 +530,63 @@ describe('sendCleanerPriceDeclinedEmail', () => {
     m(getOrderForStaffEmail).mockResolvedValue(PENDING_ORDER);
 
     await sendCleanerPriceDeclinedEmail('ord-1', 'ev-2', DECLINE);
+
+    expect(sendEmail).not.toHaveBeenCalled();
+  });
+});
+
+describe('equipment check e-mails', () => {
+  const CLEANER = {
+    id: 'cl-1',
+    has_dryer: false,
+    approved_at: null,
+    machine_photo_path: null,
+    user: { email: 'ola@nooracare.no', full_name: 'Ola Nordmann' },
+  };
+
+  beforeEach(() => {
+    m(sendEmail).mockResolvedValue({ ok: true });
+  });
+
+  it('sends the reminder keyed on kind, cleaner and expiry day, and reports the outcome', async () => {
+    expect(await sendCleanerEquipmentCheckReminderEmail(CLEANER, 'soon', '2026-12-15')).toBe(true);
+    expect(sendEmail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: ['ola@nooracare.no'],
+        idempotencyKey: 'equipment-check-soon/cl-1/2026-12-15',
+      })
+    );
+
+    m(sendEmail).mockResolvedValue({ ok: false, error: 'boom' });
+    expect(await sendCleanerEquipmentCheckReminderEmail(CLEANER, 'due', '2026-12-15')).toBe(false);
+  });
+
+  it('sends the rejected e-mail to the cleaner of the check, keyed on the check id', async () => {
+    m(getEquipmentCheckById).mockResolvedValue({
+      id: 'chk-1',
+      cleaner_id: 'cl-1',
+      rejected_at: '2026-12-02T10:00:00.000Z',
+      rejection_reason: 'Uskarpt bilde',
+    });
+    m(getCleanerWithUserById).mockResolvedValue({
+      id: 'cl-1',
+      user: { email: 'ola@nooracare.no', full_name: 'Ola Nordmann' },
+    });
+
+    await sendCleanerEquipmentCheckRejectedEmail('chk-1');
+
+    expect(sendEmail).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: ['ola@nooracare.no'],
+        idempotencyKey: 'equipment-check-rejected/chk-1',
+      })
+    );
+  });
+
+  it('sends nothing for a check that is not rejected', async () => {
+    m(getEquipmentCheckById).mockResolvedValue({ id: 'chk-1', cleaner_id: 'cl-1', rejected_at: null, rejection_reason: null });
+
+    await sendCleanerEquipmentCheckRejectedEmail('chk-1');
 
     expect(sendEmail).not.toHaveBeenCalled();
   });

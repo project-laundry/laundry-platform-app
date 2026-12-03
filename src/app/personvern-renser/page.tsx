@@ -36,7 +36,7 @@ export default function PersonvernRenserPage() {
                 Personvernerklæring for rensere
               </h1>
               <p className="text-sm text-medium-gray">
-                Sist oppdatert: 22.11.2026
+                Sist oppdatert: 03.12.2026
               </p>
               <p className="text-sm text-medium-gray mt-2">
                 Denne erklæringen gjelder for personer som er tilknyttet
@@ -114,7 +114,18 @@ export default function PersonvernRenserPage() {
                   baseadresse (gateadresse, postnummer, by, land) hvor du
                   driver virksomheten din fra,
                   ukentlig arbeidsplan, erfaringsnivå og opplysninger om
-                  vaskemaskinen din (merke, kapasitet, årsmodell, tilstand).
+                  vaskemaskinen din (merke, kapasitet, årsmodell, tilstand)
+                  og om du har tørketrommel.
+                </li>
+                <li>
+                  <span className="font-medium">Bilder av utstyret ditt:</span>{" "}
+                  bildet du tar av vaskemaskinen når du registrerer deg, og
+                  bildene du tar ved hver utstyrskontroll (vaskemaskinen
+                  med åpen dør, avløpsfilteret, såpeskuffen og eventuelt
+                  lofilteret i tørketrommelen), sammen med hvilke punkter
+                  du har bekreftet og når. Bildene tas hjemme hos deg – ta
+                  dem slik at personer og andre private ting ikke kommer
+                  med. Bare NooraCares administratorer ser dem.
                 </li>
                 <li>
                   <span className="font-medium">Profilinformasjon:</span>{" "}
@@ -315,6 +326,13 @@ export default function PersonvernRenserPage() {
                 <li>
                   <span className="font-medium">Profil- og kontodata</span>{" "}
                   oppbevares så lenge du er tilknyttet NooraCare som renser.
+                </li>
+                <li>
+                  <span className="font-medium">
+                    Bilder av utstyret og utstyrskontroller
+                  </span>{" "}
+                  oppbevares så lenge du er tilknyttet NooraCare som renser,
+                  for å dokumentere at utstyret er kontrollert.
                 </li>
                 <li>
                   <span className="font-medium">
