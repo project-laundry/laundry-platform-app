@@ -2,15 +2,17 @@
 
 import { useState } from 'react';
 import { startWashAction } from '../actions';
-import { WASH_RULE_CLEANER_TEXT } from '@/lib/config/washing';
+import { startWashChecklist } from '@/lib/config/washing';
 import {
   CARD,
+  Checklist,
   CONFIRM_BLOCK,
   ConfirmRow,
   CustomerWashNote,
   ErrorNote,
   PRIMARY_BUTTON,
   STEP_TITLE,
+  useChecklist,
   useStepAction,
 } from './step-ui';
 
@@ -23,7 +25,7 @@ interface StartWashStepProps {
   washInstructions: string | null;
 }
 
-/** Counted and priced — the next tap starts the wash. */
+/** Counted and priced — the cleaner ticks the checklist, then starts the wash. */
 export function StartWashStep({
   orderId,
   washLoads,
@@ -32,6 +34,8 @@ export function StartWashStep({
 }: StartWashStepProps) {
   const { isLoading, error, run } = useStepAction();
   const [confirming, setConfirming] = useState(false);
+  const items = startWashChecklist(Boolean(washInstructions));
+  const { checked, toggle, allChecked } = useChecklist(items);
 
   return (
     <section className={`${CARD} space-y-4`}>
@@ -42,13 +46,18 @@ export function StartWashStep({
           {ironedBeddingSets > 0 ? ` · ${ironedBeddingSets} sett sengetøy skal strykes` : ''}. Kunden
           har fått prisen.
         </p>
-        <p className="mt-1 text-medium-gray">{WASH_RULE_CLEANER_TEXT}</p>
       </div>
 
       <CustomerWashNote text={washInstructions} />
+      <Checklist
+        title="Huk av før du starter vasken"
+        items={items}
+        checked={checked}
+        onToggle={toggle}
+      />
       <ErrorNote error={error} />
 
-      {confirming ? (
+      {confirming && allChecked ? (
         <div className={CONFIRM_BLOCK}>
           <p className="text-medium-gray">Bekreft at du starter vasken nå.</p>
           <ConfirmRow
@@ -59,7 +68,12 @@ export function StartWashStep({
           />
         </div>
       ) : (
-        <button type="button" onClick={() => setConfirming(true)} className={PRIMARY_BUTTON}>
+        <button
+          type="button"
+          disabled={!allChecked}
+          onClick={() => setConfirming(true)}
+          className={PRIMARY_BUTTON}
+        >
           Start vask
         </button>
       )}
