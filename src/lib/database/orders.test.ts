@@ -10,8 +10,10 @@ import {
   getOrderByPaymentAgreementId,
   getOrdersDeliveredOn,
   getOrdersForPriceApprovalReminder,
+  updateOrderDeliveryDateGuarded,
   updateOrderStatusGuarded,
 } from './orders';
+import { DELIVERY_DATE_EDITABLE_STATUSES } from '@/lib/utils/order-status';
 
 const m = (fn: unknown) => fn as Mock;
 
@@ -260,5 +262,50 @@ describe('getOrdersDeliveredOn', () => {
     expect(eq).toHaveBeenCalledWith('status', 'completed');
     expect(eq).toHaveBeenCalledWith('returned_unwashed', false);
     expect(eq).toHaveBeenCalledWith('delivery_date', '2026-12-01');
+  });
+});
+
+describe('updateOrderDeliveryDateGuarded', () => {
+  // from('orders').update({...}).eq('id').eq('cleaner_id').eq('delivery_date').in('status', [...]).select().maybeSingle()
+  const maybeSingle = vi.fn();
+  const select = vi.fn(() => ({ maybeSingle }));
+  const inStatus = vi.fn(() => ({ select }));
+  const eq: Mock = vi.fn(() => ({ eq, in: inStatus }));
+  const update = vi.fn(() => ({ eq }));
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    m(createAdminClient).mockReturnValue({ from: vi.fn(() => ({ update })) });
+  });
+
+  it('writes only the date, guarded on cleaner, previous date and status', async () => {
+    maybeSingle.mockResolvedValue({ data: { id: 'ord-1', delivery_date: '2026-12-12' }, error: null });
+
+    const result = await updateOrderDeliveryDateGuarded('ord-1', 'cl-1', '2026-12-10', '2026-12-12');
+
+    expect(result).toEqual({ id: 'ord-1', delivery_date: '2026-12-12' });
+    expect(update).toHaveBeenCalledWith({ delivery_date: '2026-12-12' });
+    expect(eq).toHaveBeenCalledWith('id', 'ord-1');
+    expect(eq).toHaveBeenCalledWith('cleaner_id', 'cl-1');
+    expect(eq).toHaveBeenCalledWith('delivery_date', '2026-12-10');
+    expect(inStatus).toHaveBeenCalledWith('status', DELIVERY_DATE_EDITABLE_STATUSES);
+  });
+
+  it('returns null when no row matched', async () => {
+    maybeSingle.mockResolvedValue({ data: null, error: null });
+
+    await expect(
+      updateOrderDeliveryDateGuarded('ord-1', 'cl-1', '2026-12-10', '2026-12-12')
+    ).resolves.toBeNull();
+  });
+
+  it('returns null on a query error', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    maybeSingle.mockResolvedValue({ data: null, error: { message: 'boom' } });
+
+    await expect(
+      updateOrderDeliveryDateGuarded('ord-1', 'cl-1', '2026-12-10', '2026-12-12')
+    ).resolves.toBeNull();
+    consoleError.mockRestore();
   });
 });

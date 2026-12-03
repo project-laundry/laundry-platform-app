@@ -13,6 +13,7 @@ export type CustomerEmailKind =
   | 'returned_unwashed'
   | 'price_receipt'
   | 'payment_failed'
+  | 'delivery_date_changed'
   | 'delivered'
   | 'evaluation'
   | 'cancelled'
@@ -37,6 +38,7 @@ export const CUSTOMER_EMAIL_KINDS: CustomerEmailKindInfo[] = [
   { id: 'returned_unwashed', label: 'Tøyet leveres tilbake uvasket', description: 'Når renseren eller NooraCare har registrert at tøyet leveres tilbake uvasket.', optional: false },
   { id: 'price_receipt', label: 'Tøyet er ferdig vasket', description: 'Når tøyet er ferdig og betalingen sendes til Vipps.', optional: false },
   { id: 'payment_failed', label: 'Betalingen gikk ikke gjennom', description: 'Hvis Vipps ikke får trukket beløpet.', optional: false },
+  { id: 'delivery_date_changed', label: 'Ny estimert levering', description: 'Når renseren setter en ny estimert leveringsdato.', optional: false },
   { id: 'delivered', label: 'Tøyet er levert', description: 'Når tøyet er levert tilbake.', optional: true },
   { id: 'evaluation', label: 'Spørsmål om hvordan det gikk', description: 'Dagen etter at tøyet er levert.', optional: true },
   { id: 'cancelled', label: 'Bestillingen er kansellert', description: 'Når en bestilling blir kansellert.', optional: false },

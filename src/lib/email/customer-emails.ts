@@ -1015,6 +1015,57 @@ export function buildPickupRescheduledEmail(
   );
 }
 
+// ─── New estimated delivery date ────────────────────────────────────────────
+
+export interface DeliveryDateChange {
+  /** orders.delivery_date before the change (YYYY-MM-DD). */
+  previousDate: string;
+  /** The estimated delivery date the cleaner set (YYYY-MM-DD). */
+  newDate: string;
+}
+
+/**
+ * «Ny estimert levering» — sent when the cleaner sets a new estimated
+ * delivery date between pickup and delivery (updateDeliveryDateAction). Old
+ * estimate → new estimate, the delivery window (the same hours as the pickup
+ * window) and the address. The date is an ESTIMATE and the copy says so — it
+ * must never read as a promised delivery date (CLAUDE.md: no turnaround
+ * promises). The cleaner gives no reason, so none is shown.
+ */
+export function buildDeliveryDateChangedEmail(
+  order: OrderForCustomerEmail,
+  change: DeliveryDateChange,
+  options: CustomerEmailOptions
+): CustomerEmail {
+  const newDate = formatLongDate(change.newDate);
+  const cleanerName = order.cleaner?.display_name.trim();
+  const who = cleanerName ? `${cleanerName}, renseren din,` : 'Renseren din';
+
+  const blocks: Block[] = [
+    greeting(order),
+    paragraph(
+      `${who} har satt en ny estimert leveringsdato for bestilling #${order.order_number}.`
+    ),
+    heading('Levering'),
+    rows([
+      { label: 'Ny estimert levering', value: newDate, strong: true },
+      { label: 'Tidligere estimat', value: formatLongDate(change.previousDate) },
+      { label: 'Tid', value: `kl. ${PICKUP_TIME_RANGE.start}–${PICKUP_TIME_RANGE.end}` },
+      { label: 'Adresse', value: `${order.street}, ${order.postal_code} ${order.city}` },
+    ]),
+    paragraph('Datoen er et estimat og ikke en garantert leveringsdato.'),
+    button('Se bestillingen', orderUrl(order, options)),
+    closing(),
+  ];
+
+  return finishCustomer(
+    `Ny estimert levering for bestilling #${order.order_number}: ${newDate}`,
+    'Ny estimert levering',
+    blocks,
+    options
+  );
+}
+
 // ─── #30 Cleaner confirmed ──────────────────────────────────────────────────
 
 /**

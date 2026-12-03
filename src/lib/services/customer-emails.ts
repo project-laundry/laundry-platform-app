@@ -20,6 +20,7 @@ import {
 import {
   buildEvaluationRequestEmail,
   buildCleanerConfirmedEmail,
+  buildDeliveryDateChangedEmail,
   buildOrderCancelledEmail,
   buildOrderConfirmationEmail,
   buildOrderDeliveredEmail,
@@ -32,6 +33,7 @@ import {
   buildPriceApprovalEmail,
   buildReturnedUnwashedEmail,
   type CustomerEmail,
+  type DeliveryDateChange,
 } from '@/lib/email/customer-emails';
 import { needsFullEvaluation } from '@/lib/database/evaluations';
 import { getPaymentById, getPaymentsByOrderId } from '@/lib/database/payments';
@@ -513,6 +515,40 @@ export async function sendPickupRescheduledEmail(
     );
   } catch (error) {
     console.error(`[Customer e-mail] New-pickup-date e-mail for ${orderId} failed:`, error);
+  }
+}
+
+/**
+ * «Ny estimert levering» — old estimate → new estimate. Called by
+ * updateDeliveryDateAction (cleaner) after the guarded write and the
+ * delivery_date_changed event. Always sent (not a kind the customer can turn
+ * off). One e-mail per change: the key is the id of the event; when the
+ * event could not be stored the order id and the new date are used instead,
+ * so the e-mail still goes out. An admin's edit of the delivery date
+ * (updateOrderDetailsAction) sends nothing.
+ */
+export async function sendDeliveryDateChangedEmail(
+  orderId: string,
+  change: DeliveryDateChange,
+  eventId: string | null
+): Promise<void> {
+  try {
+    const url = appUrl();
+    if (!url) return;
+
+    const order = await getOrderForCustomerEmail(orderId);
+    if (!order) {
+      console.error(`[Customer e-mail] Order ${orderId} not found — new-delivery-date e-mail skipped`);
+      return;
+    }
+
+    await deliver(
+      order,
+      buildDeliveryDateChangedEmail(order, change, { appUrl: url }),
+      `delivery-date/${eventId ?? `order-${order.id}/${change.newDate}`}`
+    );
+  } catch (error) {
+    console.error(`[Customer e-mail] New-delivery-date e-mail for ${orderId} failed:`, error);
   }
 }
 

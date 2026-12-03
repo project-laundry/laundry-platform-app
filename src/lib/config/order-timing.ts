@@ -19,11 +19,17 @@ export const ORDER_TIMING = {
    * window opens. After it, the earliest pickup is tomorrow.
    */
   same_day_cutoff: PICKUP_TIME_RANGE.start,
+  /**
+   * How many days ahead of today (Norwegian calendar) the cleaner can set a
+   * new estimated delivery date for an order they have picked up.
+   */
+  delivery_estimate_max_days_ahead: 30,
 } as const;
 
 export const DAYS_PICKUP_TO_DELIVERY = ORDER_TIMING.days_between_pickup_and_delivery;
 export const MIN_DAYS_NOTICE: number = ORDER_TIMING.minimum_days_notice;
 export const SAME_DAY_CUTOFF: string = ORDER_TIMING.same_day_cutoff;
+export const DELIVERY_ESTIMATE_MAX_DAYS_AHEAD: number = ORDER_TIMING.delivery_estimate_max_days_ahead;
 
 /** The time of day in Norway as 'HH:MM' (the server runs in UTC). */
 function osloTime(now: Date): string {
@@ -122,3 +128,61 @@ export function selfCancelClosedText(scheduledDate: string): string {
 /** Shown (followed by how to contact us) from the pickup day on. */
 export const RESCHEDULE_CLOSED_TEXT =
   'Du kan ikke lenger endre hentedatoen selv. Det er mulig til og med dagen før hentedagen.';
+
+// ─── The cleaner's new estimated delivery date ──────────────────────────────
+// From pickup until delivery the cleaner can set a new estimated delivery
+// date (updateDeliveryDateAction). The date is an ESTIMATE shown to the
+// customer — these rules only decide which dates can be picked; nothing else
+// in the app may depend on orders.delivery_date.
+
+/** True for a real calendar date written as YYYY-MM-DD ('2026-02-31' is not one). */
+function isISODate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T12:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && toISODateString(parsed) === value;
+}
+
+/**
+ * The dates (YYYY-MM-DD, both included) the cleaner can pick as the new
+ * estimated delivery date: from today to DELIVERY_ESTIMATE_MAX_DAYS_AHEAD
+ * days ahead, Norwegian calendar. Never before the pickup date — the database
+ * requires delivery_date >= scheduled_date until the order is completed,
+ * which matters for an order that was picked up early. `min` can be after
+ * `max` (an early pickup of an order booked more than 30 days ahead): then no
+ * date can be picked.
+ */
+export function deliveryEstimateRange(
+  scheduledDate: string,
+  now: Date = new Date()
+): { min: string; max: string } {
+  const today = todayInOslo(now);
+  return {
+    // ISO dates compare correctly as strings.
+    min: scheduledDate > today ? scheduledDate : today,
+    max: shiftISODate(today, DELIVERY_ESTIMATE_MAX_DAYS_AHEAD),
+  };
+}
+
+/**
+ * The ONE validation of a new estimated delivery date — the Norwegian error
+ * text, or null when the date can be saved. Used by updateDeliveryDateAction;
+ * the date field on the cleaner's order page is limited to deliveryEstimateRange.
+ */
+export function deliveryEstimateError(
+  newDate: string,
+  order: { delivery_date: string; scheduled_date: string },
+  now: Date = new Date()
+): string | null {
+  if (!isISODate(newDate)) return 'Velg en gyldig dato';
+  if (newDate === order.delivery_date) return 'Dette er allerede den estimerte leveringsdatoen';
+
+  const range = deliveryEstimateRange(order.scheduled_date, now);
+  if (newDate < todayInOslo(now)) return 'Estimert levering kan ikke være tilbake i tid';
+  if (newDate < range.min) {
+    return `Estimert levering kan ikke være før hentedatoen, ${formatDayAndMonth(order.scheduled_date)}`;
+  }
+  if (newDate > range.max) {
+    return `Estimert levering kan ikke være mer enn ${DELIVERY_ESTIMATE_MAX_DAYS_AHEAD} dager frem i tid`;
+  }
+  return null;
+}

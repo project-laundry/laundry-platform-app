@@ -9,6 +9,7 @@ import {
   assignCleanerToPendingOrder,
   updateOrderStatusGuarded,
   getOrderByIdAndCleanerId,
+  updateOrderDeliveryDateGuarded,
   type OrderWithCustomer,
 } from '@/lib/database/orders';
 import { completeDeliveredOrder } from '@/lib/services/complete-order';
@@ -16,9 +17,12 @@ import { markOrderReadyAndCharge } from '@/lib/services/ready-order';
 import { startIroning, startWash, submitWashCount, type WashCountInput } from '@/lib/services/wash-flow';
 import { IRONING_OFFERED } from '@/lib/config/pricing';
 import { returnOrderUnwashed } from '@/lib/services/price-approval';
-import { sendOrderPickedUpEmail } from '@/lib/services/customer-emails';
+import { sendDeliveryDateChangedEmail, sendOrderPickedUpEmail } from '@/lib/services/customer-emails';
 import { sendAdminOrderUnassignedEmail, sendCleanerNewOrderEmail } from '@/lib/services/staff-emails';
 import { todayInOslo } from '@/lib/utils/date';
+import { addOrderEvent } from '@/lib/database/order-events';
+import { deliveryEstimateError } from '@/lib/config/order-timing';
+import { DELIVERY_DATE_EDITABLE_STATUSES } from '@/lib/utils/order-status';
 
 export type { OrderWithCustomer };
 
@@ -253,6 +257,63 @@ export async function markOrderDeliveredAction(
   if (!result.success) {
     return { success: false, error: result.error };
   }
+
+  revalidateOrder(orderId);
+  return { success: true };
+}
+
+/**
+ * The cleaner sets a new ESTIMATED delivery date on their own order, from
+ * pickup until delivery (DELIVERY_DATE_EDITABLE_STATUSES). No reason is asked
+ * for. The date rule is deliveryEstimateError (lib/config/order-timing.ts).
+ * One guarded write; only when it changed a row: a delivery_date_changed
+ * event in the order feed and the customer e-mail «Ny estimert levering».
+ * The date is an estimate — nothing else reads it as a deadline, and
+ * completion overwrites it with the actual delivery date.
+ */
+export async function updateDeliveryDateAction(
+  orderId: string,
+  newDate: string
+): Promise<{ success: boolean; error?: string }> {
+  const loaded = await loadCleanerOrder(orderId);
+  if (loaded.error !== null) {
+    return { success: false, error: loaded.error };
+  }
+  const { order, userId } = loaded;
+
+  // getOrderByIdAndCleanerId only returns the cleaner's own orders, so
+  // cleaner_id is set; the check narrows the type for the guarded write.
+  if (!order.cleaner_id || !DELIVERY_DATE_EDITABLE_STATUSES.includes(order.status)) {
+    return {
+      success: false,
+      error: 'Estimert levering kan bare endres fra tøyet er hentet til det er levert',
+    };
+  }
+
+  // Server actions are public endpoints: never trust the argument's type.
+  const date = typeof newDate === 'string' ? newDate.trim() : '';
+  const dateError = deliveryEstimateError(date, order);
+  if (dateError) {
+    return { success: false, error: dateError };
+  }
+
+  const previousDate = order.delivery_date;
+  const updated = await updateOrderDeliveryDateGuarded(orderId, order.cleaner_id, previousDate, date);
+  if (!updated) {
+    return { success: false, error: 'Kunne ikke lagre datoen — last siden på nytt' };
+  }
+
+  // Only after the guarded write changed a row, so a double tap (the second
+  // write matches no row) never stores a second event or sends a second
+  // e-mail. Neither call throws; a lost event does not stop the e-mail.
+  const event = await addOrderEvent({
+    order_id: orderId,
+    type: 'delivery_date_changed',
+    actor_role: 'cleaner',
+    actor_user_id: userId,
+    data: { from: previousDate, to: date },
+  });
+  await sendDeliveryDateChangedEmail(orderId, { previousDate, newDate: date }, event?.id ?? null);
 
   revalidateOrder(orderId);
   return { success: true };

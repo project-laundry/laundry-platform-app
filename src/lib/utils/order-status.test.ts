@@ -3,6 +3,7 @@ import type { OrderStatus } from '@/types/database';
 import {
   ACTIVE_STATUSES,
   ADMIN_COUNT_STATUSES,
+  DELIVERY_DATE_EDITABLE_STATUSES,
   ADMIN_PRICEABLE_STATUSES,
   AT_CLEANER_STATUSES,
   CHARGED_STATUSES,
@@ -177,5 +178,17 @@ describe('wash count statuses', () => {
 
   it('lets an admin count in all three statuses before the wash', () => {
     expect(ADMIN_COUNT_STATUSES).toEqual(['picked_up', 'awaiting_price_approval', 'price_declined']);
+  });
+});
+
+describe('DELIVERY_DATE_EDITABLE_STATUSES', () => {
+  it('is every status at the cleaner plus ready_for_delivery', () => {
+    expect(DELIVERY_DATE_EDITABLE_STATUSES).toEqual([...AT_CLEANER_STATUSES, 'ready_for_delivery']);
+  });
+
+  it('excludes the statuses before pickup, the driver leg and the terminal ones', () => {
+    for (const status of ['pending_assignment', 'pickup_scheduled', 'out_for_delivery', 'completed', 'cancelled'] as const) {
+      expect(DELIVERY_DATE_EDITABLE_STATUSES).not.toContain(status);
+    }
   });
 });

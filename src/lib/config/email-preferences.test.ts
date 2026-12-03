@@ -16,6 +16,7 @@ describe('wantsEmail', () => {
     expect(wantsEmail({ wash_counted: false }, 'wash_counted')).toBe(true);
     expect(wantsEmail({ price_approval: false }, 'price_approval')).toBe(true);
     expect(wantsEmail({ returned_unwashed: false }, 'returned_unwashed')).toBe(true);
+    expect(wantsEmail({ delivery_date_changed: false }, 'delivery_date_changed')).toBe(true);
   });
 
   it('sends an optional kind when nothing or true is stored', () => {

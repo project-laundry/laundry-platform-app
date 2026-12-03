@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { OrderForCustomerEmail } from '@/lib/database/orders';
 import { deliveryEmailSentence } from '@/lib/config/delivery';
-import { buildCleanerConfirmedEmail, buildOrderCancelledEmail, buildPickupRescheduledEmail, buildOrderConfirmationEmail, buildOrderPickedUpEmail, buildPickupReminderEmail, buildPaymentFailedEmail, buildOrderDeliveredEmail, buildEvaluationRequestEmail, buildPriceReceiptEmail, buildWashCountedEmail, buildPriceApprovalEmail, buildReturnedUnwashedEmail, formatKrExact, formatLongDate } from './customer-emails';
+import { buildDeliveryDateChangedEmail, buildCleanerConfirmedEmail, buildOrderCancelledEmail, buildPickupRescheduledEmail, buildOrderConfirmationEmail, buildOrderPickedUpEmail, buildPickupReminderEmail, buildPaymentFailedEmail, buildOrderDeliveredEmail, buildEvaluationRequestEmail, buildPriceReceiptEmail, buildWashCountedEmail, buildPriceApprovalEmail, buildReturnedUnwashedEmail, formatKrExact, formatLongDate } from './customer-emails';
 
 const OPTIONS = { appUrl: 'https://nooracare.no/' };
 
@@ -976,6 +976,62 @@ describe('buildPickupRescheduledEmail', () => {
     expect(text).toContain('Vi har endret hentedatoen for bestilling #ABC123.');
     expect(text).toContain('Passer ikke den nye datoen? Gi oss beskjed ved å svare på denne e-posten.');
     expect(text).not.toContain('Vi bekrefter');
+  });
+});
+
+describe('buildDeliveryDateChangedEmail', () => {
+  const AT_CLEANER: OrderForCustomerEmail = {
+    ...ORDER,
+    status: 'in_cleaning',
+    cleaner_id: 'cl-1',
+    cleaner: { display_name: ' Ola Hansen ' },
+  };
+  const CHANGE = { previousDate: '2026-10-27', newDate: '2026-10-29' };
+
+  it('states the new and the previous estimate, the window and the address', () => {
+    const { subject, text, html } = buildDeliveryDateChangedEmail(AT_CLEANER, CHANGE, OPTIONS);
+
+    expect(subject).toBe('Ny estimert levering for bestilling #ABC123: torsdag 29. oktober 2026');
+    expect(text).toContain('Hei Kari!');
+    expect(text).toContain(
+      'Ola Hansen, renseren din, har satt en ny estimert leveringsdato for bestilling #ABC123.'
+    );
+    expect(text).toContain(
+      'LEVERING\n\nNy estimert levering: torsdag 29. oktober 2026\nTidligere estimat: tirsdag 27. oktober 2026\nTid: kl. 15:00–18:00\nAdresse: Storgata 1, 0150 Oslo'
+    );
+    expect(text).toContain('Se bestillingen: https://nooracare.no/orders/details/ord-1');
+    expect(text).toContain('Endre hvilke e-poster du får: https://nooracare.no/dashboard/settings/emails');
+    expect(html).toContain('Ny estimert levering</h1>');
+  });
+
+  it('says the date is an estimate and promises nothing', () => {
+    const { text } = buildDeliveryDateChangedEmail(AT_CLEANER, CHANGE, OPTIONS);
+
+    expect(text).toContain('Datoen er et estimat og ikke en garantert leveringsdato.');
+    expect(text).not.toMatch(/innen|senest|lover|garanterer/i);
+    expect(text.toLowerCase()).not.toContain('abonnement');
+    expect(text.toLowerCase()).not.toContain('nabo');
+  });
+
+  it('takes both dates from the change, not from the order row', () => {
+    const { subject, text } = buildDeliveryDateChangedEmail(
+      { ...AT_CLEANER, delivery_date: '2026-11-05' },
+      CHANGE,
+      OPTIONS
+    );
+
+    expect(subject).toContain('torsdag 29. oktober 2026');
+    expect(text).not.toContain('5. november');
+  });
+
+  it('falls back to «Renseren din» without a cleaner name', () => {
+    const { text } = buildDeliveryDateChangedEmail(
+      { ...AT_CLEANER, cleaner: { display_name: '  ' } },
+      CHANGE,
+      OPTIONS
+    );
+
+    expect(text).toContain('Renseren din har satt en ny estimert leveringsdato for bestilling #ABC123.');
   });
 });
 

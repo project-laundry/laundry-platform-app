@@ -132,6 +132,12 @@ export const ADMIN_PRICEABLE_STATUSES: readonly OrderStatus[] = [
   'ready_for_delivery',
 ];
 
+/** From pickup until delivery: the cleaner may set a new estimated delivery date. */
+export const DELIVERY_DATE_EDITABLE_STATUSES: readonly OrderStatus[] = [
+  ...AT_CLEANER_STATUSES,
+  'ready_for_delivery',
+];
+
 /**
  * Statuses in which the cleaner may send the wash count: right after pickup,
  * and again after the customer declined the price with a message. NOT while

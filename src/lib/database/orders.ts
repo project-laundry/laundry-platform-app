@@ -2,7 +2,7 @@
 
 import { createAdminClient } from '@/lib/supabase/admin';
 import type { Order, OrderStatus, OrderWithRelations, Customer, User, Subscription, OrderIroningDetails, OrderPromo, CustomerEstimate, Cleaner, DeliveryIfAbsent } from '@/types/database';
-import { ACTIVE_STATUSES, PRE_PICKUP_STATUSES } from '@/lib/utils/order-status';
+import { ACTIVE_STATUSES, DELIVERY_DATE_EDITABLE_STATUSES, PRE_PICKUP_STATUSES } from '@/lib/utils/order-status';
 import { todayInOslo } from '@/lib/utils/date';
 
 /**
@@ -328,6 +328,41 @@ export async function updateOrderStatusGuarded(
 
   if (error) {
     console.error('Error updating order status (guarded):', error);
+    return null;
+  }
+
+  return data;
+}
+
+/**
+ * The cleaner's new ESTIMATED delivery date. One guarded write: it only
+ * succeeds while the order still belongs to `cleanerId`, is still between
+ * pickup and delivery (DELIVERY_DATE_EDITABLE_STATUSES) and still carries the
+ * estimate the caller read (`fromDate`). Returns null when no row matched — a
+ * double tap, a delivery or a re-assignment in the meantime — and on a query
+ * error (logged). The caller validates the date itself
+ * (deliveryEstimateError in lib/config/order-timing.ts).
+ */
+export async function updateOrderDeliveryDateGuarded(
+  orderId: string,
+  cleanerId: string,
+  fromDate: string,
+  toDate: string
+): Promise<Order | null> {
+  const supabase = createAdminClient();
+
+  const { data, error } = await supabase
+    .from('orders')
+    .update({ delivery_date: toDate })
+    .eq('id', orderId)
+    .eq('cleaner_id', cleanerId)
+    .eq('delivery_date', fromDate)
+    .in('status', DELIVERY_DATE_EDITABLE_STATUSES)
+    .select()
+    .maybeSingle();
+
+  if (error) {
+    console.error('Error updating delivery date (guarded):', error);
     return null;
   }
 

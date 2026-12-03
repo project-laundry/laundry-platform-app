@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import type { Mock } from 'vitest';
 
 const getUser = vi.fn();
@@ -13,6 +13,7 @@ vi.mock('@/lib/database/orders', () => ({
   assignCleanerToPendingOrder: vi.fn(),
   updateOrderStatusGuarded: vi.fn(),
   getOrderByIdAndCleanerId: vi.fn(),
+  updateOrderDeliveryDateGuarded: vi.fn(),
 }));
 vi.mock('@/lib/services/staff-emails', () => ({
   sendCleanerNewOrderEmail: vi.fn(),
@@ -30,7 +31,9 @@ vi.mock('@/lib/email/admin-mail', () => ({ sendToAdmins: vi.fn() }));
 vi.mock('@/lib/services/customer-emails', () => ({
   sendPriceReceiptEmail: vi.fn(),
   sendOrderPickedUpEmail: vi.fn(),
+  sendDeliveryDateChangedEmail: vi.fn(),
 }));
+vi.mock('@/lib/database/order-events', () => ({ addOrderEvent: vi.fn() }));
 
 import { findAvailableCleaner, getCleanerByUserId } from '@/lib/database/cleaners';
 import {
@@ -38,12 +41,14 @@ import {
   declineOrder,
   getOrderById,
   getOrderByIdAndCleanerId,
+  updateOrderDeliveryDateGuarded,
   updateOrderStatusGuarded,
 } from '@/lib/database/orders';
 import { sendAdminOrderUnassignedEmail, sendCleanerNewOrderEmail } from '@/lib/services/staff-emails';
 import { completeDeliveredOrder } from '@/lib/services/complete-order';
 import { createChargeForCompletedOrder } from '@/lib/payments/vipps/service';
-import { sendOrderPickedUpEmail, sendPriceReceiptEmail } from '@/lib/services/customer-emails';
+import { sendDeliveryDateChangedEmail, sendOrderPickedUpEmail, sendPriceReceiptEmail } from '@/lib/services/customer-emails';
+import { addOrderEvent } from '@/lib/database/order-events';
 import { sendToAdmins } from '@/lib/email/admin-mail';
 import { startIroning, startWash, submitWashCount } from '@/lib/services/wash-flow';
 import { returnOrderUnwashed } from '@/lib/services/price-approval';
@@ -56,6 +61,7 @@ import {
   startIroningAction,
   startWashAction,
   submitWashCountAction,
+  updateDeliveryDateAction,
 } from './actions';
 
 const m = (fn: unknown) => fn as Mock;
@@ -461,6 +467,145 @@ describe('returnUnwashedAction', () => {
 
     expect(result).toEqual({ success: false, error: 'Ordre ikke funnet eller ikke tildelt deg' });
     expect(returnOrderUnwashed).not.toHaveBeenCalled();
+  });
+});
+
+describe('updateDeliveryDateAction', () => {
+  // Thursday 10 December 2026, 11:00 in Norway.
+  const WASHING_ORDER = {
+    id: 'ord-1',
+    status: 'in_cleaning',
+    cleaner_id: 'cl-1',
+    scheduled_date: '2026-12-08',
+    delivery_date: '2026-12-10',
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-10T10:00:00Z'));
+    m(getOrderByIdAndCleanerId).mockResolvedValue(WASHING_ORDER);
+    m(updateOrderDeliveryDateGuarded).mockResolvedValue({ ...WASHING_ORDER, delivery_date: '2026-12-12' });
+    m(addOrderEvent).mockResolvedValue({ id: 'ev-1' });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('writes the new date guarded, stores the event as the cleaner and e-mails the customer', async () => {
+    const result = await updateDeliveryDateAction('ord-1', '2026-12-12');
+
+    expect(result).toEqual({ success: true });
+    expect(getOrderByIdAndCleanerId).toHaveBeenCalledWith('ord-1', 'cl-1');
+    expect(updateOrderDeliveryDateGuarded).toHaveBeenCalledWith('ord-1', 'cl-1', '2026-12-10', '2026-12-12');
+    expect(addOrderEvent).toHaveBeenCalledWith({
+      order_id: 'ord-1',
+      type: 'delivery_date_changed',
+      actor_role: 'cleaner',
+      actor_user_id: 'user-1',
+      data: { from: '2026-12-10', to: '2026-12-12' },
+    });
+    expect(sendDeliveryDateChangedEmail).toHaveBeenCalledWith(
+      'ord-1',
+      { previousDate: '2026-12-10', newDate: '2026-12-12' },
+      'ev-1'
+    );
+  });
+
+  it('still e-mails the customer when the event could not be stored', async () => {
+    m(addOrderEvent).mockResolvedValue(null);
+
+    const result = await updateDeliveryDateAction('ord-1', '2026-12-12');
+
+    expect(result).toEqual({ success: true });
+    expect(sendDeliveryDateChangedEmail).toHaveBeenCalledWith(
+      'ord-1',
+      { previousDate: '2026-12-10', newDate: '2026-12-12' },
+      null
+    );
+  });
+
+  it.each(['picked_up', 'ready_to_wash', 'in_ironing', 'ready_for_delivery'])(
+    'is allowed while the order is %s',
+    async (status) => {
+      m(getOrderByIdAndCleanerId).mockResolvedValue({ ...WASHING_ORDER, status });
+
+      const result = await updateDeliveryDateAction('ord-1', '2026-12-12');
+
+      expect(result).toEqual({ success: true });
+    }
+  );
+
+  it.each(['pickup_scheduled', 'out_for_delivery', 'completed', 'cancelled'])(
+    'refuses an order that is %s',
+    async (status) => {
+      m(getOrderByIdAndCleanerId).mockResolvedValue({ ...WASHING_ORDER, status });
+
+      const result = await updateDeliveryDateAction('ord-1', '2026-12-12');
+
+      expect(result).toEqual({
+        success: false,
+        error: 'Estimert levering kan bare endres fra tøyet er hentet til det er levert',
+      });
+      expect(updateOrderDeliveryDateGuarded).not.toHaveBeenCalled();
+    }
+  );
+
+  it('refuses the date the order already has', async () => {
+    const result = await updateDeliveryDateAction('ord-1', '2026-12-10');
+
+    expect(result).toEqual({ success: false, error: 'Dette er allerede den estimerte leveringsdatoen' });
+    expect(updateOrderDeliveryDateGuarded).not.toHaveBeenCalled();
+    expect(sendDeliveryDateChangedEmail).not.toHaveBeenCalled();
+  });
+
+  it('refuses a date in the past and a date more than 30 days ahead', async () => {
+    await expect(updateDeliveryDateAction('ord-1', '2026-12-09')).resolves.toEqual({
+      success: false,
+      error: 'Estimert levering kan ikke være tilbake i tid',
+    });
+    await expect(updateDeliveryDateAction('ord-1', '2027-01-10')).resolves.toEqual({
+      success: false,
+      error: 'Estimert levering kan ikke være mer enn 30 dager frem i tid',
+    });
+    // The last allowed day: 10 December + 30 days.
+    await expect(updateDeliveryDateAction('ord-1', '2027-01-09')).resolves.toEqual({ success: true });
+    expect(updateOrderDeliveryDateGuarded).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses something that is not a date', async () => {
+    const result = await updateDeliveryDateAction('ord-1', '12.12.2026');
+
+    expect(result).toEqual({ success: false, error: 'Velg en gyldig dato' });
+    expect(updateOrderDeliveryDateGuarded).not.toHaveBeenCalled();
+  });
+
+  it('stores no event and sends no e-mail when the guarded write matched no row', async () => {
+    m(updateOrderDeliveryDateGuarded).mockResolvedValue(null);
+
+    const result = await updateDeliveryDateAction('ord-1', '2026-12-12');
+
+    expect(result).toEqual({ success: false, error: 'Kunne ikke lagre datoen — last siden på nytt' });
+    expect(addOrderEvent).not.toHaveBeenCalled();
+    expect(sendDeliveryDateChangedEmail).not.toHaveBeenCalled();
+  });
+
+  it("rejects another cleaner's order", async () => {
+    m(getOrderByIdAndCleanerId).mockResolvedValue(null);
+
+    const result = await updateDeliveryDateAction('ord-1', '2026-12-12');
+
+    expect(result).toEqual({ success: false, error: 'Ordre ikke funnet eller ikke tildelt deg' });
+    expect(updateOrderDeliveryDateGuarded).not.toHaveBeenCalled();
+  });
+
+  it('rejects when not logged in', async () => {
+    getUser.mockResolvedValue({ data: { user: null } });
+
+    const result = await updateDeliveryDateAction('ord-1', '2026-12-12');
+
+    expect(result).toEqual({ success: false, error: 'Ikke autentisert' });
+    expect(updateOrderDeliveryDateGuarded).not.toHaveBeenCalled();
   });
 });
 
