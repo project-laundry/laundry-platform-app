@@ -1,0 +1,42 @@
+import { describe, it, expect } from 'vitest';
+import { READY_CHECKLIST, startWashChecklist } from './washing';
+
+describe('startWashChecklist', () => {
+  it('has five items when the customer wrote no wash instructions', () => {
+    const items = startWashChecklist(false);
+    expect(items).toHaveLength(5);
+    expect(items.some((item) => item.label.includes('vaskeinstrukser'))).toBe(false);
+  });
+
+  it('starts with the wash-instructions item when the customer wrote some', () => {
+    const items = startWashChecklist(true);
+    expect(items).toHaveLength(6);
+    expect(items[0].label).toBe('Jeg har lest kundens vaskeinstrukser for denne ordren');
+    expect(items.slice(1)).toEqual(startWashChecklist(false));
+  });
+
+  it('states both wash temperatures and the detergent explanation', () => {
+    const items = startWashChecklist(false);
+    expect(items.some((item) => item.label.includes('30 grader, sengetøy 60 grader'))).toBe(true);
+    expect(items[items.length - 1]).toEqual({
+      label: 'Riktig mengde vaskemiddel',
+      description: 'Følg doseringen på flasken – mer gir ikke renere tøy',
+    });
+  });
+
+  it('has unique labels (they are the React keys)', () => {
+    const labels = startWashChecklist(true).map((item) => item.label);
+    expect(new Set(labels).size).toBe(labels.length);
+  });
+});
+
+describe('READY_CHECKLIST', () => {
+  it('has the four items, with unique labels', () => {
+    expect(READY_CHECKLIST.map((item) => item.label)).toEqual([
+      'Tøyet er helt tørt',
+      'Trommelen og tørkestedet er sjekket for gjenglemte plagg',
+      'Tøyet er pent brettet og ligger i kundens egen pose',
+      'Antall poser stemmer med det som ble hentet',
+    ]);
+  });
+});

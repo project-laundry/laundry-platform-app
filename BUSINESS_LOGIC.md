@@ -258,10 +258,10 @@ The customer is told nothing in either case. Only an admin assigning a `pending_
    - **Price rule:** the full price before promo is compared with the customer's checkout estimate (`isPriceAboveEstimate`). Not higher, or no estimate: the order goes to `ready_to_wash`. Higher: the note is required and the order goes to `awaiting_price_approval` instead — see [Price approval](#price-approval) below.
    - **E-mail + feed:** a `wash_counted` event (`needs_approval` says which way it went) and one customer e-mail: «Vasken er talt opp» with the count, the price lines, the discount and the note — or the approval request. Nothing is charged yet.
 3. `ready_to_wash` → `in_cleaning`
-   - **Who:** Cleaner («Start vask»); admin fallback «Start vask». No e-mail.
+   - **Who:** Cleaner («Start vask», enabled once every item of the start checklist is ticked — `startWashChecklist` in `lib/config/washing.ts`; the ticks are not stored); admin fallback «Start vask» has no checklist. No e-mail.
 4. `in_cleaning` → `ready_for_delivery` (order without ironing), or `in_cleaning` → `in_ironing` → `ready_for_delivery` (order with ironing)
    - **Ironing phase:** an order where the customer ordered ironing of bedding (`needs_ironing`, while ironing is offered) is not marked ready from the wash. The cleaner taps «Vasken er ferdig – start stryking» (`startIroningAction`, guarded `in_cleaning → in_ironing`, `in_ironing_at` stamped, no e-mail) and then «Tøyet er klart til levering» on the ironing step. The admin has no "start ironing" button; the admin's «Marker som klar» works from both statuses and may skip the phase.
-   - **Who:** Cleaner («Tøyet er klart til levering»); admin fallback «Marker som klar». Both go through `markOrderReadyAndCharge` in `lib/services/ready-order.ts`.
+   - **Who:** Cleaner («Tøyet er klart til levering», enabled once every item of `READY_CHECKLIST` is ticked; not stored); admin fallback «Marker som klar» has no checklist. Both go through `markOrderReadyAndCharge` in `lib/services/ready-order.ts`.
    - **Guard + charge:** rejected unless the order has a count (`wash_loads > 0`) and a price (`total_cost_ore`). Confirming this step **creates the Vipps charge** for the price set at the count — the customer pays when the laundry is finished, not at delivery — and sends the short "laundry done + payment" e-mail. A 0 kr total (100 % promo) creates no charge.
 5. `ready_for_delivery` → `completed`
    - **Who:** Cleaner («Tøyet er levert»); admin fallback «Marker som levert»

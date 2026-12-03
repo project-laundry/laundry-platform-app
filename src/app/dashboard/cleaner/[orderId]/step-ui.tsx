@@ -6,6 +6,8 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { AlertCircle, Info, Navigation, Phone } from 'lucide-react';
+import { FormCheckbox } from '@/components/forms/FormCheckbox';
+import type { ChecklistItem } from '@/lib/config/washing';
 
 /** The customer's door — shown on the pickup and delivery steps. */
 export interface OrderDoor {
@@ -113,6 +115,44 @@ export function Door({ door, instructionsLabel }: { door: OrderDoor; instruction
           </a>
         )}
       </div>
+    </div>
+  );
+}
+
+/**
+ * A list the cleaner has to tick before the step's button works. Nothing is
+ * stored: the ticks live in the step's state and are gone on reload.
+ */
+export function useChecklist(items: ChecklistItem[]) {
+  const [checked, setChecked] = useState<boolean[]>(() => items.map(() => false));
+  const toggle = (index: number, value: boolean) =>
+    setChecked((previous) => previous.map((old, i) => (i === index ? value : old)));
+  return { checked, toggle, allChecked: checked.every(Boolean) };
+}
+
+export function Checklist({
+  title,
+  items,
+  checked,
+  onToggle,
+}: {
+  title: string;
+  items: ChecklistItem[];
+  checked: boolean[];
+  onToggle: (index: number, value: boolean) => void;
+}) {
+  return (
+    <div className="space-y-2">
+      <p className="text-sm font-medium text-dark-gray">{title}</p>
+      {items.map((item, index) => (
+        <FormCheckbox
+          key={item.label}
+          checked={checked[index] ?? false}
+          onChange={(value) => onToggle(index, value)}
+          label={item.label}
+          description={item.description}
+        />
+      ))}
     </div>
   );
 }

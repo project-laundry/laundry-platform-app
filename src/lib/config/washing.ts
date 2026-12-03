@@ -33,7 +33,7 @@ export const WASH_INSTRUCTIONS_PLACEHOLDER = 'F.eks. håndklær på 60 grader';
  *  pickup reminder e-mail, the order page). */
 export const WASH_RULE_CUSTOMER_TEXT = `Vi vasker på ${DEFAULT_WASH_TEMPERATURE} grader hvis du ikke har bedt om noe annet. Sengetøy vaskes for seg på ${BEDDING_WASH_TEMPERATURE} grader.`;
 
-/** Cleaner: the same rule on the wash step. */
+/** Cleaner: the same rule while the laundry is being washed (WashingStep). */
 export const WASH_RULE_CLEANER_TEXT = `Vask hver pose for seg – ikke bland poser. Vask på ${DEFAULT_WASH_TEMPERATURE} grader hvis kunden ikke har bedt om noe annet. Sengetøy vaskes på ${BEDDING_WASH_TEMPERATURE} grader.`;
 
 /** Norwegian, customer-facing error for a wash instruction, or null. */
@@ -44,3 +44,43 @@ export function washInstructionsError(value: unknown): string | null {
   }
   return null;
 }
+
+/** One row of a cleaner checklist: the text to tick, and an optional explanation under it. */
+export interface ChecklistItem {
+  label: string;
+  description?: string;
+}
+
+/**
+ * Cleaner: what to tick before «Start vask». Nothing is stored — the list is a
+ * reminder the cleaner has to go through for every order. The first item is
+ * only there when the customer wrote wash instructions.
+ */
+export function startWashChecklist(hasWashInstructions: boolean): ChecklistItem[] {
+  const items: ChecklistItem[] = [
+    { label: 'Lommene er sjekket og tømt' },
+    {
+      label:
+        'Hver pose vaskes for seg – ikke blandet med andre poser, andre kunders tøy eller mitt eget',
+    },
+    {
+      label: `Riktig temperatur: ${DEFAULT_WASH_TEMPERATURE} grader, sengetøy ${BEDDING_WASH_TEMPERATURE} grader – eller det kunden har bedt om`,
+    },
+    { label: 'Maskinen er tom og ren før start, og ikke overfylt (maks 5 kg)' },
+    {
+      label: 'Riktig mengde vaskemiddel',
+      description: 'Følg doseringen på flasken – mer gir ikke renere tøy',
+    },
+  ];
+  return hasWashInstructions
+    ? [{ label: 'Jeg har lest kundens vaskeinstrukser for denne ordren' }, ...items]
+    : items;
+}
+
+/** Cleaner: what to tick before «Tøyet er klart til levering». Nothing is stored. */
+export const READY_CHECKLIST: ChecklistItem[] = [
+  { label: 'Tøyet er helt tørt' },
+  { label: 'Trommelen og tørkestedet er sjekket for gjenglemte plagg' },
+  { label: 'Tøyet er pent brettet og ligger i kundens egen pose' },
+  { label: 'Antall poser stemmer med det som ble hentet' },
+];
