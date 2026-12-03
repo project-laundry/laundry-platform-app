@@ -16,6 +16,7 @@ import { StartWashStep } from './StartWashStep';
 import { WashingStep } from './WashingStep';
 import { IroningStep } from './IroningStep';
 import { DeliverStep } from './DeliverStep';
+import { DeliveryDateRow } from './DeliveryDateRow';
 import type { OrderDoor } from './step-ui';
 import {
   IRONING_OFFERED,
@@ -29,6 +30,8 @@ import { deliveryCleanerText } from '@/lib/config/delivery';
 import { latestPriceDeclineMessage } from '@/lib/config/price-approval';
 import { buildSingleDestinationUrl } from '@/lib/utils/route';
 import { todayInOslo } from '@/lib/utils/date';
+import { deliveryEstimateRange } from '@/lib/config/order-timing';
+import { DELIVERY_DATE_EDITABLE_STATUSES } from '@/lib/utils/order-status';
 import type { CustomerEstimate, OrderStatus } from '@/types/database';
 
 interface OrderDetailsPageProps {
@@ -136,6 +139,15 @@ export default async function OrderDetailsPage({ params }: OrderDetailsPageProps
     index === 2 && order.status === 'in_ironing' ? 'Stryk' : label
   );
   const isActive = order.status !== 'completed' && order.status !== 'cancelled';
+
+  // From pickup until delivery the cleaner can set a new estimated delivery
+  // date (updateDeliveryDateAction). Not in «Se som»: the action runs on the
+  // real session, so an admin's save would only fail.
+  const deliveryRange = deliveryEstimateRange(order.scheduled_date);
+  const canChangeDeliveryDate =
+    !viewer.viewAs &&
+    DELIVERY_DATE_EDITABLE_STATUSES.includes(order.status) &&
+    deliveryRange.min <= deliveryRange.max;
 
   // The cleaner runs pickup and delivery, so they need the customer's door
   // while the order is active — hidden once it is completed or cancelled.
@@ -441,9 +453,19 @@ export default async function OrderDetailsPage({ params }: OrderDetailsPageProps
             <DetailRow label={order.status === 'pickup_scheduled' ? 'Henting' : 'Hentedato'}>
               <span className="tabular-nums">{formatDate(order.scheduled_date)}</span>
             </DetailRow>
-            <DetailRow label="Estimert levering">
-              <span className="tabular-nums">{formatDate(order.delivery_date)}</span>
-            </DetailRow>
+            {canChangeDeliveryDate ? (
+              <DeliveryDateRow
+                orderId={order.id}
+                deliveryDate={order.delivery_date}
+                dateLabel={formatDate(order.delivery_date)}
+                min={deliveryRange.min}
+                max={deliveryRange.max}
+              />
+            ) : (
+              <DetailRow label="Estimert levering">
+                <span className="tabular-nums">{formatDate(order.delivery_date)}</span>
+              </DetailRow>
+            )}
             {order.subscription && (
               <DetailRow label="Fast henting">
                 {order.subscription.frequency === 'weekly' && 'Ukentlig'}

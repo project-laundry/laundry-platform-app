@@ -342,7 +342,7 @@
 - **Scheduling:**
   - `scheduled_date` (date, required) - Scheduled pickup date
     - **Validation:** Must be >= today
-  - `delivery_date` (date, required) - **Estimated** delivery date shown to the customer ("Estimert levering") while the order is active. An estimate only — never a commitment and never a gate for any logic; finishing and delivering earlier is desirable. On delivery completion the column is overwritten with the **actual** delivery date (`completed_at` holds the precise timestamp).
+  - `delivery_date` (date, required) - **Estimated** delivery date shown to the customer ("Estimert levering") while the order is active. An estimate only — never a commitment and never a gate for any logic; finishing and delivering earlier is desirable. Set at order creation (pickup date + 2 days); the cleaner can change it from pickup until delivery (`updateDeliveryDateAction`, today to 30 days ahead — the customer is e-mailed and a `delivery_date_changed` event is stored) and an admin can correct it silently. On delivery completion the column is overwritten with the **actual** delivery date (`completed_at` holds the precise timestamp).
     - **Validation:** Must be >= scheduled_date
 - **Pickup Details:**
   - `special_instructions` (text, nullable) - One-time order notes
