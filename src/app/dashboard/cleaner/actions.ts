@@ -13,7 +13,8 @@ import {
 } from '@/lib/database/orders';
 import { completeDeliveredOrder } from '@/lib/services/complete-order';
 import { markOrderReadyAndCharge } from '@/lib/services/ready-order';
-import { startWash, submitWashCount, type WashCountInput } from '@/lib/services/wash-flow';
+import { startIroning, startWash, submitWashCount, type WashCountInput } from '@/lib/services/wash-flow';
+import { IRONING_OFFERED } from '@/lib/config/pricing';
 import { returnOrderUnwashed } from '@/lib/services/price-approval';
 import { sendOrderPickedUpEmail } from '@/lib/services/customer-emails';
 import { sendAdminOrderUnassignedEmail, sendCleanerNewOrderEmail } from '@/lib/services/staff-emails';
@@ -171,10 +172,37 @@ export async function returnUnwashedAction(
 }
 
 /**
+ * «Vasken er ferdig – start stryking»: in_cleaning → in_ironing (startIroning
+ * in lib/services/wash-flow.ts). Only for an order with ironing — an order
+ * without it goes straight from in_cleaning to ready (markOrderReadyForDelivery).
+ */
+export async function startIroningAction(
+  orderId: string
+): Promise<{ success: boolean; error?: string }> {
+  const loaded = await loadCleanerOrder(orderId);
+  if (loaded.error !== null) {
+    return { success: false, error: loaded.error };
+  }
+
+  if (!(IRONING_OFFERED && loaded.order.needs_ironing)) {
+    return { success: false, error: 'Det er ikke bestilt stryking på denne ordren' };
+  }
+
+  const result = await startIroning(orderId);
+  if (!result.success) {
+    return { success: false, error: result.error };
+  }
+
+  revalidateOrder(orderId);
+  return { success: true };
+}
+
+/**
  * Mark an order as cleaned and ready to deliver — and CHARGE the customer the
  * price that was locked at the count. The transition, its guards and the
  * charge live in lib/services/ready-order.ts (shared with the admin fallback
  * adminMarkReadyAction).
+ * An order with ironing can only be marked ready from in_ironing.
  */
 export async function markOrderReadyForDelivery(
   orderId: string
@@ -182,6 +210,16 @@ export async function markOrderReadyForDelivery(
   const loaded = await loadCleanerOrder(orderId);
   if (loaded.error !== null) {
     return { success: false, error: loaded.error };
+  }
+
+  // An order with ironing must pass the ironing phase: the cleaner first taps
+  // «Vasken er ferdig – start stryking» (startIroningAction). Only the admin
+  // fallback (adminMarkReadyAction) may skip it.
+  if (IRONING_OFFERED && loaded.order.needs_ironing && loaded.order.status === 'in_cleaning') {
+    return {
+      success: false,
+      error: 'Sengetøyet skal strykes først — start strykingen før du markerer tøyet som klart',
+    };
   }
 
   const result = await markOrderReadyAndCharge(loaded.order);

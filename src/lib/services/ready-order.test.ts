@@ -40,6 +40,26 @@ describe('markOrderReadyAndCharge', () => {
     expect(sendPriceReceiptEmail).toHaveBeenCalledWith('ord-1', 'pay-1');
   });
 
+  it('marks an order that is being ironed ready, guarded on in_ironing, and charges it', async () => {
+    const result = await markOrderReadyAndCharge({ ...PRICED_ORDER, status: 'in_ironing' });
+
+    expect(result).toEqual({ success: true });
+    expect(updateOrderStatusGuarded).toHaveBeenCalledTimes(1);
+    expect(updateOrderStatusGuarded).toHaveBeenCalledWith('ord-1', 'in_ironing', 'ready_for_delivery');
+    expect(createChargeForCompletedOrder).toHaveBeenCalledWith('ord-1', 50000, 'NooraCare vask #NC-1001');
+    expect(sendPriceReceiptEmail).toHaveBeenCalledWith('ord-1', 'pay-1');
+  });
+
+  it('does not charge when the order left in_ironing before the write (concurrent change)', async () => {
+    m(updateOrderStatusGuarded).mockResolvedValue(null);
+
+    const result = await markOrderReadyAndCharge({ ...PRICED_ORDER, status: 'in_ironing' });
+
+    expect(result).toEqual({ success: false, error: 'Kunne ikke oppdatere status' });
+    expect(createChargeForCompletedOrder).not.toHaveBeenCalled();
+    expect(sendPriceReceiptEmail).not.toHaveBeenCalled();
+  });
+
   it('charges a price far above any estimate as it is (there is no price guard)', async () => {
     const result = await markOrderReadyAndCharge({ ...PRICED_ORDER, wash_loads: 15, total_cost_ore: 460730 });
 
@@ -71,11 +91,14 @@ describe('markOrderReadyAndCharge', () => {
     expect(sendPriceReceiptEmail).toHaveBeenCalledWith('ord-1', null);
   });
 
-  it('rejects an order that is not in_cleaning without writing or charging', async () => {
-    for (const status of ['picked_up', 'ready_to_wash', 'ready_for_delivery'] as const) {
+  it('rejects an order that is neither being washed nor ironed, without writing or charging', async () => {
+    for (const status of ['picked_up', 'ready_to_wash', 'ready_for_delivery', 'completed'] as const) {
       const result = await markOrderReadyAndCharge({ ...PRICED_ORDER, status });
 
-      expect(result).toEqual({ success: false, error: 'Ordren kan bare gjøres klar mens den vaskes' });
+      expect(result).toEqual({
+        success: false,
+        error: 'Ordren kan bare gjøres klar mens den vaskes eller strykes',
+      });
     }
     expect(updateOrderStatusGuarded).not.toHaveBeenCalled();
     expect(createChargeForCompletedOrder).not.toHaveBeenCalled();

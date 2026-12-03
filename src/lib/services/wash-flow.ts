@@ -1,5 +1,5 @@
 // The wash flow between pickup and "ready": counting the washes (which sets
-// the price) and starting the wash. NOT a server action: a plain module, so it
+// the price), starting the wash and starting the ironing. NOT a server action: a plain module, so it
 // only runs behind a role-guarded caller (same rule as ready-order.ts). The
 // callers are the cleaner's submitWashCountAction / startWashAction and the
 // admin's adminSubmitWashCountAction / adminStartWashAction.
@@ -185,6 +185,19 @@ export async function startWash(orderId: string): Promise<WashFlowResult> {
   const updated = await updateOrderStatusGuarded(orderId, 'ready_to_wash', 'in_cleaning');
   if (!updated) {
     return { success: false, error: 'Ordren er ikke klar til vask — last siden på nytt' };
+  }
+  return { success: true };
+}
+
+/**
+ * «Vasken er ferdig – start stryking»: guarded `in_cleaning → in_ironing`
+ * (in_ironing_at is stamped by the write). No e-mail. Only for an order with
+ * ironing — the caller checks that, and that the order belongs to the cleaner.
+ */
+export async function startIroning(orderId: string): Promise<WashFlowResult> {
+  const updated = await updateOrderStatusGuarded(orderId, 'in_cleaning', 'in_ironing');
+  if (!updated) {
+    return { success: false, error: 'Strykingen kan bare startes mens tøyet vaskes — last siden på nytt' };
   }
   return { success: true };
 }

@@ -9,6 +9,7 @@ import { reportError } from '@/lib/services/error-alerts';
 import { updateOrderStatusGuarded } from '@/lib/database/orders';
 import { createChargeForCompletedOrder } from '@/lib/payments/vipps/service';
 import { sendPriceReceiptEmail } from '@/lib/services/customer-emails';
+import { WASHING_STATUSES } from '@/lib/utils/order-status';
 import type { Order } from '@/types/database';
 
 export type ReadyOrderInput = Pick<
@@ -23,7 +24,7 @@ export interface ReadyOrderResult {
 }
 
 /**
- * Guarded `in_cleaning → ready_for_delivery`, then the Vipps charge for the
+ * Guarded `in_cleaning → ready_for_delivery` or `in_ironing → ready_for_delivery`, then the Vipps charge for the
  * locked price, then the "laundry done, payment sent to Vipps" e-mail to the
  * customer. The count and the price must exist first, because the charge
  * fires here. The guarded transition runs before the charge, so a double-tap
@@ -39,8 +40,11 @@ export interface ReadyOrderResult {
  * never throws and is never a reason to fail this call.
  */
 export async function markOrderReadyAndCharge(order: ReadyOrderInput): Promise<ReadyOrderResult> {
-  if (order.status !== 'in_cleaning') {
-    return { success: false, error: 'Ordren kan bare gjøres klar mens den vaskes' };
+  // in_cleaning or in_ironing. Whether an order with ironing may skip the
+  // ironing phase is the caller's rule: the cleaner may not
+  // (markOrderReadyForDelivery), the admin fallback may.
+  if (!WASHING_STATUSES.includes(order.status)) {
+    return { success: false, error: 'Ordren kan bare gjøres klar mens den vaskes eller strykes' };
   }
   if (order.wash_loads === 0) {
     return { success: false, error: 'Vaskdetaljer må registreres før ordren kan gjøres klar' };
@@ -49,7 +53,9 @@ export async function markOrderReadyAndCharge(order: ReadyOrderInput): Promise<R
     return { success: false, error: 'Pris må beregnes før ordren kan gjøres klar' };
   }
 
-  const updated = await updateOrderStatusGuarded(order.id, 'in_cleaning', 'ready_for_delivery');
+  // Guarded on the status that was read above, so a concurrent change
+  // (double tap, the admin and the cleaner at once) makes this a no-op.
+  const updated = await updateOrderStatusGuarded(order.id, order.status, 'ready_for_delivery');
   if (!updated) {
     return { success: false, error: 'Kunne ikke oppdatere status' };
   }

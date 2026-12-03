@@ -10,12 +10,18 @@ import {
 } from '../actions';
 import { formatKr } from '@/lib/config/pricing';
 
-type LogisticsStatus = 'pickup_scheduled' | 'ready_to_wash' | 'in_cleaning' | 'ready_for_delivery';
+type LogisticsStatus =
+  | 'pickup_scheduled'
+  | 'ready_to_wash'
+  | 'in_cleaning'
+  | 'in_ironing'
+  | 'ready_for_delivery';
 
 const LABELS: Record<LogisticsStatus, string> = {
   pickup_scheduled: 'Marker som hentet',
   ready_to_wash: 'Start vask',
   in_cleaning: 'Marker som klar',
+  in_ironing: 'Marker som klar',
   ready_for_delivery: 'Marker som levert',
 };
 
@@ -34,9 +40,9 @@ export function AdminLogisticsControl({
 }: {
   orderId: string;
   status: LogisticsStatus;
-  /** wash_loads > 0 and total_cost_ore set — only consulted for in_cleaning. */
+  /** wash_loads > 0 and total_cost_ore set — only consulted for in_cleaning and in_ironing. */
   priced: boolean;
-  /** total_cost_ore — shown in the confirm label for in_cleaning. */
+  /** total_cost_ore — shown in the confirm label for in_cleaning and in_ironing. */
   amountOre: number | null;
 }) {
   const [confirming, setConfirming] = useState(false);
@@ -45,7 +51,9 @@ export function AdminLogisticsControl({
   const [isPending, startTransition] = useTransition();
 
   const label = LABELS[status];
-  const isReadyStep = status === 'in_cleaning';
+  // «Marker som klar» works while the order is washed or ironed; from
+  // in_cleaning it skips the ironing phase of an order with ironing.
+  const isReadyStep = status === 'in_cleaning' || status === 'in_ironing';
   const blocked = isReadyStep && !priced;
   const confirmLabel =
     isReadyStep && amountOre !== null && amountOre > 0
@@ -61,7 +69,7 @@ export function AdminLogisticsControl({
           ? await adminMarkPickedUpAction(orderId)
           : status === 'ready_to_wash'
             ? await adminStartWashAction(orderId)
-            : status === 'in_cleaning'
+            : isReadyStep
               ? await adminMarkReadyAction(orderId)
               : await adminMarkDeliveredAction(orderId);
       if (!result.success) {

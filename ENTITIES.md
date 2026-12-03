@@ -381,7 +381,7 @@
   - `price_declined_at` (timestamp, nullable) - When the customer declined the price with a message
   - `ready_to_wash_at` (timestamp, nullable) - When the wash was counted and priced
   - `in_cleaning_at` (timestamp, nullable) - When the cleaner started the wash
-  - `in_ironing_at` (timestamp, nullable) - When the ironing started (not entered yet)
+  - `in_ironing_at` (timestamp, nullable) - When the ironing started (orders with ironing of bedding only)
   - `returned_unwashed` (boolean, default false) - The laundry is delivered back unwashed because the customer declined the price. Set in the same write that moves the order to `ready_for_delivery` with `wash_loads` 0, `total_cost_ore` 0 and `cleaner_payout_ore` 0; such an order is never charged, paid out or evaluated
   - `ready_for_delivery_at` (timestamp, nullable) - When cleaner marked laundry as ready. Each status timestamp is stamped on entry; when a status is entered again the latest entry wins.
   - `out_for_delivery_at` (timestamp, nullable) - When a driver collected from the cleaner (dormant driver flow only)
@@ -693,7 +693,7 @@
 - `price_declined` - The customer declined the price with a message; the cleaner counts again or returns the laundry unwashed
 - `ready_to_wash` - Counted and priced, the wash is not started
 - `in_cleaning` - Being washed
-- `in_ironing` - Washed, being ironed (not entered yet)
+- `in_ironing` - Washed, being ironed (orders with ironing of bedding only; entered from `in_cleaning`)
 - `ready_for_delivery` - Laundry cleaned and charged, ready to be delivered
 - `out_for_delivery` - Driver collected from cleaner, en route to customer (driver flow only)
 - `completed` - Clean laundry delivered to customer (final state)

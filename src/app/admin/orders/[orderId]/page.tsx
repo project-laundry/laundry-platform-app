@@ -161,6 +161,7 @@ export default async function AdminOrderDetailPage({
       {(order.status === 'pickup_scheduled' ||
         order.status === 'ready_to_wash' ||
         order.status === 'in_cleaning' ||
+        order.status === 'in_ironing' ||
         order.status === 'ready_for_delivery') && (
         <div className={`mt-4 ${cardClass}`}>
           <h2 className="text-sm font-medium uppercase tracking-[0.18em] text-sea-green">
