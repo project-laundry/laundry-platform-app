@@ -14,6 +14,7 @@ import { AwaitingApprovalStep } from './AwaitingApprovalStep';
 import { PriceDeclinedStep } from './PriceDeclinedStep';
 import { StartWashStep } from './StartWashStep';
 import { WashingStep } from './WashingStep';
+import { IroningStep } from './IroningStep';
 import { DeliverStep } from './DeliverStep';
 import type { OrderDoor } from './step-ui';
 import {
@@ -130,6 +131,10 @@ export default async function OrderDetailsPage({ params }: OrderDetailsPageProps
   const customerName = order.customer.user.full_name;
   const customerFirstName = customerName.split(' ')[0];
   const journeyPosition = JOURNEY_POSITION[order.status];
+  // While the bedding is being ironed the third segment says so.
+  const journeyLabels = JOURNEY.map((label, index) =>
+    index === 2 && order.status === 'in_ironing' ? 'Stryk' : label
+  );
   const isActive = order.status !== 'completed' && order.status !== 'cancelled';
 
   // The cleaner runs pickup and delivery, so they need the customer's door
@@ -252,13 +257,22 @@ export default async function OrderDetailsPage({ params }: OrderDetailsPageProps
         <WashingStep
           orderId={order.id}
           washLoads={order.wash_loads}
+          needsIroning={needsIroning}
           ironedBeddingSets={ironedBeddingSets}
           totalCostOre={order.total_cost_ore}
           washInstructions={order.special_instructions || null}
         />
       );
       break;
-    // PART 3 adds here: case 'in_ironing'.
+    case 'in_ironing':
+      step = (
+        <IroningStep
+          orderId={order.id}
+          ironedBeddingSets={ironedBeddingSets}
+          totalCostOre={order.total_cost_ore}
+        />
+      );
+      break;
     case 'ready_for_delivery':
       step = (
         <DeliverStep
@@ -314,7 +328,7 @@ export default async function OrderDetailsPage({ params }: OrderDetailsPageProps
         {/* Where the order is on its way from pickup to delivery */}
         {journeyPosition !== undefined && (
           <ol className="grid grid-cols-4 gap-2">
-            {JOURNEY.map((label, index) => {
+            {journeyLabels.map((label, index) => {
               const done = index < journeyPosition;
               const current = index === journeyPosition;
               return (

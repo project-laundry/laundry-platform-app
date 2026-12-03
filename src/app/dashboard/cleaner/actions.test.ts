@@ -20,7 +20,11 @@ vi.mock('@/lib/services/staff-emails', () => ({
 }));
 vi.mock('@/lib/payments/vipps/service', () => ({ createChargeForCompletedOrder: vi.fn() }));
 vi.mock('@/lib/services/complete-order', () => ({ completeDeliveredOrder: vi.fn() }));
-vi.mock('@/lib/services/wash-flow', () => ({ submitWashCount: vi.fn(), startWash: vi.fn() }));
+vi.mock('@/lib/services/wash-flow', () => ({
+  submitWashCount: vi.fn(),
+  startWash: vi.fn(),
+  startIroning: vi.fn(),
+}));
 vi.mock('@/lib/services/price-approval', () => ({ returnOrderUnwashed: vi.fn() }));
 vi.mock('@/lib/email/admin-mail', () => ({ sendToAdmins: vi.fn() }));
 vi.mock('@/lib/services/customer-emails', () => ({
@@ -41,7 +45,7 @@ import { completeDeliveredOrder } from '@/lib/services/complete-order';
 import { createChargeForCompletedOrder } from '@/lib/payments/vipps/service';
 import { sendOrderPickedUpEmail, sendPriceReceiptEmail } from '@/lib/services/customer-emails';
 import { sendToAdmins } from '@/lib/email/admin-mail';
-import { startWash, submitWashCount } from '@/lib/services/wash-flow';
+import { startIroning, startWash, submitWashCount } from '@/lib/services/wash-flow';
 import { returnOrderUnwashed } from '@/lib/services/price-approval';
 import {
   declineCleanerOrder,
@@ -49,6 +53,7 @@ import {
   markOrderDeliveredAction,
   markOrderReadyForDelivery,
   returnUnwashedAction,
+  startIroningAction,
   startWashAction,
   submitWashCountAction,
 } from './actions';
@@ -224,6 +229,35 @@ describe('markOrderReadyForDelivery', () => {
     expect(createChargeForCompletedOrder).not.toHaveBeenCalled();
   });
 
+  it('refuses an order with ironing that is still being washed, without writing or charging', async () => {
+    m(getOrderByIdAndCleanerId).mockResolvedValue({ ...PRICED_ORDER, needs_ironing: true });
+
+    const result = await markOrderReadyForDelivery('ord-1');
+
+    expect(result).toEqual({
+      success: false,
+      error: 'Sengetøyet skal strykes først — start strykingen før du markerer tøyet som klart',
+    });
+    expect(updateOrderStatusGuarded).not.toHaveBeenCalled();
+    expect(createChargeForCompletedOrder).not.toHaveBeenCalled();
+    expect(sendPriceReceiptEmail).not.toHaveBeenCalled();
+  });
+
+  it('marks an order with ironing ready from in_ironing and charges it', async () => {
+    m(getOrderByIdAndCleanerId).mockResolvedValue({
+      ...PRICED_ORDER,
+      status: 'in_ironing',
+      needs_ironing: true,
+    });
+
+    const result = await markOrderReadyForDelivery('ord-1');
+
+    expect(result).toEqual({ success: true });
+    expect(updateOrderStatusGuarded).toHaveBeenCalledWith('ord-1', 'in_ironing', 'ready_for_delivery');
+    expect(createChargeForCompletedOrder).toHaveBeenCalledWith('ord-1', 50000, 'NooraCare vask #NC-1001');
+    expect(sendPriceReceiptEmail).toHaveBeenCalledWith('ord-1', 'pay-1');
+  });
+
   it('rejects an order that is not in_cleaning without charging', async () => {
     m(getOrderByIdAndCleanerId).mockResolvedValue({ ...PRICED_ORDER, status: 'ready_for_delivery' });
 
@@ -311,6 +345,70 @@ describe('startWashAction', () => {
 
     expect(result.success).toBe(false);
     expect(startWash).not.toHaveBeenCalled();
+  });
+});
+
+describe('startIroningAction', () => {
+  beforeEach(() => {
+    m(getOrderByIdAndCleanerId).mockResolvedValue({
+      id: 'ord-1',
+      status: 'in_cleaning',
+      needs_ironing: true,
+    });
+    m(startIroning).mockResolvedValue({ success: true });
+  });
+
+  it("starts the ironing of the cleaner's own order with ironing", async () => {
+    const result = await startIroningAction('ord-1');
+
+    expect(result).toEqual({ success: true });
+    expect(getOrderByIdAndCleanerId).toHaveBeenCalledWith('ord-1', 'cl-1');
+    expect(startIroning).toHaveBeenCalledWith('ord-1');
+  });
+
+  it('refuses an order without ironing', async () => {
+    m(getOrderByIdAndCleanerId).mockResolvedValue({
+      id: 'ord-1',
+      status: 'in_cleaning',
+      needs_ironing: false,
+    });
+
+    const result = await startIroningAction('ord-1');
+
+    expect(result).toEqual({ success: false, error: 'Det er ikke bestilt stryking på denne ordren' });
+    expect(startIroning).not.toHaveBeenCalled();
+  });
+
+  it('passes a refusal from the service through', async () => {
+    m(startIroning).mockResolvedValue({
+      success: false,
+      error: 'Strykingen kan bare startes mens tøyet vaskes — last siden på nytt',
+    });
+
+    const result = await startIroningAction('ord-1');
+
+    expect(result).toEqual({
+      success: false,
+      error: 'Strykingen kan bare startes mens tøyet vaskes — last siden på nytt',
+    });
+  });
+
+  it("rejects another cleaner's order", async () => {
+    m(getOrderByIdAndCleanerId).mockResolvedValue(null);
+
+    const result = await startIroningAction('ord-1');
+
+    expect(result).toEqual({ success: false, error: 'Ordre ikke funnet eller ikke tildelt deg' });
+    expect(startIroning).not.toHaveBeenCalled();
+  });
+
+  it('rejects when not logged in', async () => {
+    getUser.mockResolvedValue({ data: { user: null } });
+
+    const result = await startIroningAction('ord-1');
+
+    expect(result).toEqual({ success: false, error: 'Ikke autentisert' });
+    expect(startIroning).not.toHaveBeenCalled();
   });
 });
 

@@ -556,7 +556,7 @@ export async function cancelOrderAdminAction(
 export interface OverridePriceInput {
   wash_loads: number;
   pricing_notes: string;
-  /** Bedding sets that were ironed. Only read for an order where the customer
+  /** Bedding sets to iron. Only read for an order where the customer
    *  ordered ironing (needs_ironing); left out = keep the stored count. */
   ironed_bedding_sets?: number;
 }
@@ -626,7 +626,7 @@ export async function overrideOrderPriceAction(
 
   // Ironing is priced only when the customer ordered it and only for the
   // groups on offer (same rule as submitWashCount). The admin can correct
-  // the number of ironed bedding sets; left out, the stored count is kept.
+  // the number of bedding sets to iron; left out, the stored count is kept.
   let ironingDetails = order.needs_ironing ? offeredIroningDetails(order.ironing_details) : null;
   if (order.needs_ironing && input.ironed_bedding_sets !== undefined) {
     const requested = { ...getEmptyIroningDetails(), bedding: input.ironed_bedding_sets };
@@ -676,7 +676,7 @@ export async function overrideOrderPriceAction(
 }
 
 // =============================================================================
-// MARK READY (exit for an order stuck in in_cleaning)
+// MARK READY (exit for an order stuck in in_cleaning or in_ironing)
 // =============================================================================
 
 export interface AdminMarkReadyResult {
@@ -688,7 +688,9 @@ export interface AdminMarkReadyResult {
 /**
  * Admin fallback when the cleaner never marks the order ready: same guarded
  * transition and Vipps charge as the cleaner's «Tøyet er klart til levering»
- * (lib/services/ready-order.ts). Requires a count and a price — an order that
+ * (lib/services/ready-order.ts). Works from in_cleaning and from in_ironing;
+ * from in_cleaning it skips the ironing phase of an order with ironing — the
+ * cleaner's own button cannot. Requires a count and a price — an order that
  * reached in_cleaning has both. A failed charge still succeeds (the order is
  * ready); the page then shows «Belast på nytt».
  */
