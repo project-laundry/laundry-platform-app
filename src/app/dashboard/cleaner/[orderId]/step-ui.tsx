@@ -150,7 +150,6 @@ export function Checklist({
           checked={checked[index] ?? false}
           onChange={(value) => onToggle(index, value)}
           label={item.label}
-          description={item.description}
         />
       ))}
     </div>

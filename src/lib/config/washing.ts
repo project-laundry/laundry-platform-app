@@ -45,10 +45,9 @@ export function washInstructionsError(value: unknown): string | null {
   return null;
 }
 
-/** One row of a cleaner checklist: the text to tick, and an optional explanation under it. */
+/** One row of a cleaner checklist: the text to tick. */
 export interface ChecklistItem {
   label: string;
-  description?: string;
 }
 
 /**
@@ -67,10 +66,7 @@ export function startWashChecklist(hasWashInstructions: boolean): ChecklistItem[
       label: `Riktig temperatur: ${DEFAULT_WASH_TEMPERATURE} grader, sengetøy ${BEDDING_WASH_TEMPERATURE} grader – eller det kunden har bedt om`,
     },
     { label: 'Maskinen er tom og ren før start, og ikke overfylt (maks 5 kg)' },
-    {
-      label: 'Riktig mengde vaskemiddel',
-      description: 'Følg doseringen på flasken – mer gir ikke renere tøy',
-    },
+    { label: 'Riktig mengde vaskemiddel – følg doseringen på flasken' },
   ];
   return hasWashInstructions
     ? [{ label: 'Jeg har lest kundens vaskeinstrukser for denne ordren' }, ...items]
