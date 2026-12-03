@@ -15,12 +15,11 @@ describe('startWashChecklist', () => {
     expect(items.slice(1)).toEqual(startWashChecklist(false));
   });
 
-  it('states both wash temperatures and the detergent explanation', () => {
+  it('states both wash temperatures and ends with the detergent item', () => {
     const items = startWashChecklist(false);
     expect(items.some((item) => item.label.includes('30 grader, sengetøy 60 grader'))).toBe(true);
     expect(items[items.length - 1]).toEqual({
-      label: 'Riktig mengde vaskemiddel',
-      description: 'Følg doseringen på flasken – mer gir ikke renere tøy',
+      label: 'Riktig mengde vaskemiddel – følg doseringen på flasken',
     });
   });
 
