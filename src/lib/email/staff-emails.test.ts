@@ -4,6 +4,8 @@ import {
   buildAdminNewCleanerEmail,
   buildAdminNewOrderEmail,
   buildAdminOrderUnassignedEmail,
+  buildCleanerEquipmentCheckRejectedEmail,
+  buildCleanerEquipmentCheckReminderEmail,
   buildCleanerNewOrderEmail,
   buildCleanerOrderMovedEmail,
   buildCleanerPickupRescheduledEmail,
@@ -344,5 +346,52 @@ describe('buildCleanerPriceDeclinedEmail', () => {
     expect(text).toContain('Kunden skriver: «Vask bare to maskiner»');
     expect(text).toContain('tell opp vasken på nytt, eller lever tøyet tilbake uvasket');
     expect(text).toContain('Åpne oppdraget: https://nooracare.no/dashboard/cleaner/ord-1');
+  });
+});
+
+describe('buildCleanerEquipmentCheckReminderEmail', () => {
+  const DETAILS = { fullName: 'Ola Nordmann', dueDate: '2026-12-15', hasDryer: false };
+
+  it('says when the check expires, lists tasks and photos, and links to the check page', () => {
+    const email = buildCleanerEquipmentCheckReminderEmail({ ...DETAILS, kind: 'soon' }, OPTIONS);
+
+    expect(email.subject).toBe('Utstyrskontroll innen tirsdag 15. desember 2026');
+    expect(email.text).toContain('Hei Ola!');
+    expect(email.text).toContain('avløpsfilteret');
+    expect(email.text).toContain('Såpeskuffen');
+    expect(email.text).toContain('https://nooracare.no/dashboard/cleaner/equipment-check');
+    expect(email.text).not.toContain('tørketrommelen');
+    expect(email.html).toContain('Utstyrskontroll');
+  });
+
+  it('says the check expires today on the expiry day', () => {
+    const email = buildCleanerEquipmentCheckReminderEmail({ ...DETAILS, kind: 'due' }, OPTIONS);
+
+    expect(email.subject).toBe('Utstyrskontrollen går ut i dag');
+    expect(email.text).toContain('går ut i dag');
+    expect(email.text).toContain('ingen nye oppdrag');
+  });
+
+  it('adds the dryer task and photo for a cleaner with a dryer', () => {
+    const email = buildCleanerEquipmentCheckReminderEmail(
+      { ...DETAILS, kind: 'soon', hasDryer: true },
+      OPTIONS
+    );
+
+    expect(email.text).toContain('Renset lofilteret i tørketrommelen');
+    expect(email.text).toContain('Lofilteret i tørketrommelen:');
+  });
+});
+
+describe('buildCleanerEquipmentCheckRejectedEmail', () => {
+  it('carries the reason and the link to a new check', () => {
+    const email = buildCleanerEquipmentCheckRejectedEmail(
+      { fullName: 'Ola Nordmann', reason: 'Bildet av filteret er uskarpt' },
+      OPTIONS
+    );
+
+    expect(email.subject).toBe('Utstyrskontrollen ble ikke godkjent');
+    expect(email.text).toContain('Bildet av filteret er uskarpt');
+    expect(email.text).toContain('https://nooracare.no/dashboard/cleaner/equipment-check');
   });
 });

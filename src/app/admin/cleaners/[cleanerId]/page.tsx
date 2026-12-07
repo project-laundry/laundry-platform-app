@@ -3,6 +3,7 @@ import Link from 'next/link';
 import {
   Briefcase,
   CalendarDays,
+  ClipboardCheck,
   Landmark,
   MapPin,
   ShieldCheck,
@@ -36,6 +37,14 @@ import {
 } from '@/lib/config/cleaner-options';
 import { formatKr } from '@/lib/config/pricing';
 import { getCleanerRating } from '@/lib/database/evaluations';
+import { getEquipmentChecksByCleanerId } from '@/lib/database/equipment-checks';
+import {
+  EQUIPMENT_CHECK_PHOTOS,
+  equipmentCheckStatus,
+  equipmentCheckStatusText,
+} from '@/lib/config/equipment-check';
+import { signEquipmentPhotoUrls } from '@/lib/storage/equipment-photos';
+import { EquipmentCheckRejectControl } from './EquipmentCheckRejectControl';
 import {
   CLEANER_RATING_MIN_COUNT,
   SATISFACTION_QUESTION,
@@ -113,10 +122,21 @@ export default async function AdminCleanerDetailPage({
     notFound();
   }
 
-  const [activeOrders, completedOrders, rating] = await Promise.all([
+  const [activeOrders, completedOrders, rating, equipmentChecks] = await Promise.all([
     getOrdersByCleanerId(cleaner.id),
     getCompletedOrdersByCleanerId(cleaner.id),
     getCleanerRating(cleaner.id),
+    getEquipmentChecksByCleanerId(cleaner.id),
+  ]);
+
+  // Newest first, so [0] is the check that decides whether the cleaner gets
+  // orders. Null list = the read failed; the section then shows an error.
+  const latestCheck = equipmentChecks?.[0] ?? null;
+  const equipmentStatus =
+    equipmentChecks === null ? null : equipmentCheckStatus(cleaner, latestCheck);
+  const photoUrls = await signEquipmentPhotoUrls([
+    ...(cleaner.machine_photo_path ? [cleaner.machine_photo_path] : []),
+    ...(equipmentChecks ?? []).flatMap((check) => Object.values(check.photos)),
   ]);
   const historyOrders = completedOrders.slice(0, HISTORY_LIMIT);
   const olderCount = completedOrders.length - historyOrders.length;
@@ -320,6 +340,113 @@ export default async function AdminCleanerDetailPage({
             </dd>
           </div>
         </dl>
+      </section>
+
+      {/* Equipment: registration photo, dryer, and the equipment checks */}
+      <section className={`mt-4 ${cardClass}`}>
+        <SectionHeading icon={<ClipboardCheck className="size-5" />} title="Utstyrskontroll" />
+        <dl className="mt-4 grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
+          <div>
+            <dt className="text-medium-gray">Status</dt>
+            <dd
+              className={`font-medium ${
+                equipmentStatus === null || equipmentStatus.state !== 'valid'
+                  ? 'text-red-700'
+                  : 'text-dark-gray'
+              }`}
+            >
+              {equipmentStatus === null
+                ? 'Kunne ikke hente kontrollene.'
+                : equipmentStatus.state === 'valid'
+                  ? equipmentCheckStatusText(equipmentStatus)
+                  : `${equipmentCheckStatusText(equipmentStatus)} – får ikke nye oppdrag`}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-medium-gray">Tørketrommel</dt>
+            <dd className="font-medium text-dark-gray">{cleaner.has_dryer ? 'Ja' : 'Nei'}</dd>
+          </div>
+          <div className="sm:col-span-2">
+            <dt className="text-medium-gray">Bilde av maskinen fra registreringen</dt>
+            <dd className="mt-1.5">
+              {cleaner.machine_photo_path && photoUrls[cleaner.machine_photo_path] ? (
+                <a
+                  href={photoUrls[cleaner.machine_photo_path]}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-block"
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element -- short-lived signed URL from a private bucket */}
+                  <img
+                    src={photoUrls[cleaner.machine_photo_path]}
+                    alt="Vaskemaskinen ved registrering"
+                    className="h-40 w-auto rounded-2xl border border-cream-dark object-cover"
+                  />
+                </a>
+              ) : (
+                <span className="font-medium text-dark-gray">
+                  {cleaner.machine_photo_path ? 'Kunne ikke hente bildet' : 'Ikke lastet opp'}
+                </span>
+              )}
+            </dd>
+          </div>
+        </dl>
+
+        {equipmentChecks !== null && equipmentChecks.length > 0 && (
+          <ul className="mt-4 space-y-3">
+            {equipmentChecks.map((check) => (
+              <li key={check.id} className="rounded-2xl bg-cream/60 p-3.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-medium text-dark-gray">
+                    Sendt inn {formatDate(check.submitted_at)}
+                  </span>
+                  {check.rejected_at && <StatusBadge variant="destructive">Avvist</StatusBadge>}
+                </div>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {EQUIPMENT_CHECK_PHOTOS.filter((photo) => check.photos[photo.kind]).map((photo) => {
+                    const url = photoUrls[check.photos[photo.kind]];
+                    return url ? (
+                      <a
+                        key={photo.kind}
+                        href={url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={photo.title}
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element -- short-lived signed URL from a private bucket */}
+                        <img
+                          src={url}
+                          alt={photo.title}
+                          className="size-20 rounded-xl border border-cream-dark object-cover"
+                        />
+                      </a>
+                    ) : (
+                      <span
+                        key={photo.kind}
+                        className="flex size-20 items-center justify-center rounded-xl border border-cream-dark bg-white p-1 text-center text-xs text-medium-gray"
+                      >
+                        {photo.title}: mangler
+                      </span>
+                    );
+                  })}
+                </div>
+                {check.rejected_at && check.rejection_reason && (
+                  <p className="mt-2 whitespace-pre-line text-sm text-red-700">
+                    Begrunnelse: {check.rejection_reason}
+                  </p>
+                )}
+                {check.id === latestCheck?.id && !check.rejected_at && (
+                  <div className="mt-3">
+                    <EquipmentCheckRejectControl cleanerId={cleaner.id} checkId={check.id} />
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        {equipmentChecks !== null && equipmentChecks.length === 0 && (
+          <p className="mt-4 text-sm text-medium-gray">Ingen kontroller sendt inn ennå.</p>
+        )}
       </section>
 
       {/* Payout */}

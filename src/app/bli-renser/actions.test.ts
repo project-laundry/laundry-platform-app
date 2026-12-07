@@ -14,20 +14,25 @@ vi.mock('@/lib/database/cleaners', () => ({
 vi.mock('@/lib/maps/geocoding', () => ({ geocodeAddress: vi.fn() }));
 vi.mock('@/lib/services/staff-emails', () => ({ sendAdminNewCleanerEmail: vi.fn() }));
 vi.mock('@/lib/auth/require-role', () => ({ assertRole: vi.fn() }));
-vi.mock('@/lib/ai/machine-recognition', () => ({
-  MAX_IMAGE_BASE64_LENGTH: 900_000,
-  recognizeWashingMachine: vi.fn(),
+vi.mock('@/lib/ai/machine-recognition', () => ({ recognizeWashingMachine: vi.fn() }));
+vi.mock('@/lib/storage/equipment-photos', () => ({
+  equipmentPhotoExists: vi.fn(),
+  registrationPhotoPath: (userId: string) => `${userId}/registration.jpg`,
+  uploadEquipmentPhoto: vi.fn(),
 }));
+vi.mock('@/lib/utils/rate-limit', () => ({ isRateLimited: vi.fn() }));
 
 import { createCleaner, getCleanerByUserId, isTaxIdTaken } from '@/lib/database/cleaners';
 import { geocodeAddress } from '@/lib/maps/geocoding';
 import { sendAdminNewCleanerEmail } from '@/lib/services/staff-emails';
 import { assertRole } from '@/lib/auth/require-role';
 import { recognizeWashingMachine } from '@/lib/ai/machine-recognition';
+import { equipmentPhotoExists, uploadEquipmentPhoto } from '@/lib/storage/equipment-photos';
+import { isRateLimited } from '@/lib/utils/rate-limit';
 import {
   checkTaxIdAvailabilityAction,
   createCleanerProfileAction,
-  recognizeMachineAction,
+  saveMachinePhotoAction,
 } from './actions';
 
 const m = (fn: unknown) => fn as Mock;
@@ -45,6 +50,8 @@ const baseData: CleanerOnboardingData = {
   machineCapacityKg: '8',
   machineYear: '2020',
   machineCondition: 'good',
+  machinePhotoUploaded: true,
+  hasDryer: false,
   displayName: 'Test Renser',
   experienceLevel: 'some',
   weeklySchedule: { mon: true, tue: true, wed: true, thu: true, fri: true, sat: false, sun: false },
@@ -65,6 +72,9 @@ beforeEach(() => {
     error: null,
   });
   m(recognizeWashingMachine).mockResolvedValue({ status: 'unavailable' });
+  m(equipmentPhotoExists).mockResolvedValue(true);
+  m(uploadEquipmentPhoto).mockResolvedValue(true);
+  m(isRateLimited).mockResolvedValue(false);
 });
 
 describe('createCleanerProfileAction', () => {
@@ -221,6 +231,8 @@ describe('createCleanerProfileAction', () => {
         machine_capacity_kg: 8,
         machine_year: 2020,
         machine_condition: 'good',
+        has_dryer: false,
+        machine_photo_path: 'user-1/registration.jpg',
       })
     );
   });
@@ -364,6 +376,33 @@ describe('createCleanerProfileAction', () => {
       error: 'Kunne ikke opprette renserprofil. Vennligst prøv igjen.',
     });
   });
+
+  it('rejects when the machine photo is not in the bucket, whatever the client says', async () => {
+    m(equipmentPhotoExists).mockResolvedValue(false);
+
+    const result = await createCleanerProfileAction(baseData);
+
+    expect(result.success).toBe(false);
+    expect(equipmentPhotoExists).toHaveBeenCalledWith('user-1/registration.jpg');
+    expect(createCleaner).not.toHaveBeenCalled();
+  });
+
+  it('rejects when storage cannot be asked about the photo', async () => {
+    m(equipmentPhotoExists).mockResolvedValue(null);
+
+    expect((await createCleanerProfileAction(baseData)).success).toBe(false);
+    expect(createCleaner).not.toHaveBeenCalled();
+  });
+
+  it('rejects a missing dryer answer', async () => {
+    const result = await createCleanerProfileAction({
+      ...baseData,
+      hasDryer: undefined as unknown as boolean,
+    });
+
+    expect(result.success).toBe(false);
+    expect(createCleaner).not.toHaveBeenCalled();
+  });
 });
 
 describe('checkTaxIdAvailabilityAction', () => {
@@ -422,60 +461,57 @@ describe('checkTaxIdAvailabilityAction', () => {
   });
 });
 
-describe('recognizeMachineAction', () => {
-  const VALID_INPUT = { imageBase64: 'aGVsbG8=', mediaType: 'image/jpeg' as const };
+describe('saveMachinePhotoAction', () => {
+  const INPUT = { imageBase64: '/9j/4AAA' };
 
-  it('passes a valid payload to the recognition service and returns its result', async () => {
+  it('stores the photo at the user\'s fixed path, then returns the recognition result', async () => {
     m(recognizeWashingMachine).mockResolvedValue({
       status: 'ok',
       suggestion: { brandModel: 'Bosch Serie 6', capacityKg: 9, year: null, condition: 'good' },
     });
 
-    const result = await recognizeMachineAction(VALID_INPUT);
+    const result = await saveMachinePhotoAction(INPUT);
 
+    expect(uploadEquipmentPhoto).toHaveBeenCalledWith('user-1/registration.jpg', '/9j/4AAA');
+    expect(recognizeWashingMachine).toHaveBeenCalledWith({ data: '/9j/4AAA', mediaType: 'image/jpeg' });
     expect(result).toEqual({
-      status: 'ok',
-      suggestion: { brandModel: 'Bosch Serie 6', capacityKg: 9, year: null, condition: 'good' },
+      saved: true,
+      recognition: {
+        status: 'ok',
+        suggestion: { brandModel: 'Bosch Serie 6', capacityKg: 9, year: null, condition: 'good' },
+      },
     });
-    expect(recognizeWashingMachine).toHaveBeenCalledWith({ data: 'aGVsbG8=', mediaType: 'image/jpeg' });
   });
 
-  it('skips the service when the caller is not a cleaner', async () => {
+  it('keeps the photo saved when the recognition is unavailable', async () => {
+    const result = await saveMachinePhotoAction(INPUT);
+
+    expect(result).toEqual({ saved: true, recognition: { status: 'unavailable' } });
+  });
+
+  it('stores nothing when the caller is not a cleaner', async () => {
     m(assertRole).mockResolvedValue({ auth: null, error: 'Ingen tilgang' });
 
-    const result = await recognizeMachineAction(VALID_INPUT);
+    const result = await saveMachinePhotoAction(INPUT);
 
-    expect(result).toEqual({ status: 'unavailable' });
+    expect(result).toEqual({ saved: false, recognition: { status: 'unavailable' } });
+    expect(uploadEquipmentPhoto).not.toHaveBeenCalled();
     expect(recognizeWashingMachine).not.toHaveBeenCalled();
   });
 
-  it('rejects a data-URL prefixed or otherwise non-base64 payload', async () => {
-    const result = await recognizeMachineAction({
-      ...VALID_INPUT,
-      imageBase64: 'data:image/jpeg;base64,aGVsbG8=',
-    });
+  it('skips the recognition when the photo could not be stored', async () => {
+    m(uploadEquipmentPhoto).mockResolvedValue(false);
 
-    expect(result).toEqual({ status: 'unavailable' });
+    const result = await saveMachinePhotoAction(INPUT);
+
+    expect(result.saved).toBe(false);
     expect(recognizeWashingMachine).not.toHaveBeenCalled();
   });
 
-  it('rejects an empty or oversized payload', async () => {
-    expect(await recognizeMachineAction({ ...VALID_INPUT, imageBase64: '' })).toEqual({
-      status: 'unavailable',
-    });
-    expect(
-      await recognizeMachineAction({ ...VALID_INPUT, imageBase64: 'a'.repeat(900_001) })
-    ).toEqual({ status: 'unavailable' });
-    expect(recognizeWashingMachine).not.toHaveBeenCalled();
-  });
+  it('stores nothing for a rate-limited caller', async () => {
+    m(isRateLimited).mockResolvedValue(true);
 
-  it('rejects an unsupported media type', async () => {
-    const result = await recognizeMachineAction({
-      imageBase64: 'aGVsbG8=',
-      mediaType: 'image/heic' as unknown as 'image/jpeg',
-    });
-
-    expect(result).toEqual({ status: 'unavailable' });
-    expect(recognizeWashingMachine).not.toHaveBeenCalled();
+    expect((await saveMachinePhotoAction(INPUT)).saved).toBe(false);
+    expect(uploadEquipmentPhoto).not.toHaveBeenCalled();
   });
 });

@@ -10,6 +10,7 @@ import {
   type AttentionUnchargedOrder,
   type AttentionSubscription,
   type AttentionAgreement,
+  type AttentionEquipmentCleaner,
   READY_TOO_LONG_DAYS,
   PRE_WASH_STUCK_HOURS,
   UNCHARGED_ORDER_LABEL,
@@ -80,6 +81,11 @@ export function buildAdminDigest(
   const agreementLine = (agreement: AttentionAgreement): string =>
     `- ${agreement.customer.user.full_name} · Vipps-avtale ${agreement.provider_agreement_id} aktiv uten ordre\n  ${base}/admin/customers/${agreement.customer_id}`;
 
+  const equipmentLine = (cleaner: AttentionEquipmentCleaner): string =>
+    `- ${cleaner.display_name} · ${cleaner.base_city} · ${cleaner.issue} · ${
+      cleaner.active_orders === 0 ? 'ingen aktive oppdrag' : `${cleaner.active_orders} aktive oppdrag`
+    }\n  ${base}/admin/cleaners/${cleaner.id}`;
+
   const pickupsToday = mapLines(attention.pickupsToday, (o) =>
     orderLine(o, getOrderStatusLabel(o.status))
   );
@@ -114,8 +120,17 @@ export function buildAdminDigest(
           ...attention.subscriptionsWithoutOrder.map(subscriptionLine),
           ...attention.agreementsWithoutOrder.map(agreementLine),
         ];
+  const equipmentChecks = mapLines(attention.cleanersWithoutEquipmentCheck, equipmentLine);
 
-  const problemLists = [overduePickups, readyTooLong, preWashStuck, pendingAssignment, payments, notGenerated];
+  const problemLists = [
+    overduePickups,
+    readyTooLong,
+    preWashStuck,
+    pendingAssignment,
+    payments,
+    notGenerated,
+    equipmentChecks,
+  ];
   const problems = problemLists.reduce((sum, list) => sum + (list === null ? 0 : list.length), 0);
   const failedQueries = [pickupsToday, deliveriesToday, ...problemLists].filter(
     (list) => list === null
@@ -145,6 +160,8 @@ export function buildAdminDigest(
     section('BETALINGER Å FØLGE OPP', payments, 'Ingen.'),
     '',
     section('ORDRE IKKE GENERERT', notGenerated, 'Ingen.'),
+    '',
+    section('UTSTYRSKONTROLL MANGLER – FÅR IKKE NYE OPPDRAG', equipmentChecks, 'Ingen.'),
     '',
     `Oversikt: ${base}/admin`,
     '',

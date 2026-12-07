@@ -64,6 +64,7 @@ export function CleanerSettingsForm({ cleaner }: { cleaner: Cleaner }) {
   const [machineCondition, setMachineCondition] = useState<CleanerMachineCondition | ''>(
     cleaner.machine_condition ?? ''
   );
+  const [hasDryer, setHasDryer] = useState(cleaner.has_dryer);
   const [isAcceptingOrders, setIsAcceptingOrders] = useState(cleaner.is_accepting_orders);
   const [weeklySchedule, setWeeklySchedule] = useState<WeeklySchedule>(cleaner.weekly_schedule);
 
@@ -159,6 +160,7 @@ export function CleanerSettingsForm({ cleaner }: { cleaner: Cleaner }) {
       machineCapacityKg,
       machineYear,
       machineCondition,
+      hasDryer,
       isAcceptingOrders,
       weeklySchedule,
     });
@@ -349,6 +351,20 @@ export function CleanerSettingsForm({ cleaner }: { cleaner: Cleaner }) {
             required
             error={errors.machineCondition}
           />
+          <label className="flex items-center justify-between gap-3 rounded-2xl border border-cream-dark bg-white px-4 py-3">
+            <span>
+              <span className="block text-sm font-medium text-dark-gray">Jeg har tørketrommel</span>
+              <span className="mt-0.5 block text-sm text-medium-gray">
+                Da tar du også med lofilteret i utstyrskontrollen.
+              </span>
+            </span>
+            <input
+              type="checkbox"
+              checked={hasDryer}
+              onChange={(e) => setHasDryer(e.target.checked)}
+              className="size-5 shrink-0 accent-sea-green"
+            />
+          </label>
         </div>
       </section>
 

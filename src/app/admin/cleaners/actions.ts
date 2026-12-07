@@ -8,6 +8,9 @@ import {
   updateCleanerProfile,
 } from '@/lib/database/cleaners';
 import { CLEANER_REJECTION_REASON_MAX } from '@/lib/validation/cleaner';
+import { getLatestEquipmentChecks, rejectEquipmentCheck } from '@/lib/database/equipment-checks';
+import { EQUIPMENT_CHECK_REJECTION_REASON_MAX } from '@/lib/config/equipment-check';
+import { sendCleanerEquipmentCheckRejectedEmail } from '@/lib/services/staff-emails';
 
 export interface CleanerActivationResult {
   success: boolean;
@@ -97,5 +100,53 @@ export async function setCleanerAcceptingOrdersAction(
   }
 
   revalidateCleaner(cleanerId);
+  return { success: true };
+}
+
+/**
+ * Reject a cleaner's NEWEST equipment check. The reason is required (the
+ * cleaner gets it by e-mail and sees it on the check page). From this moment
+ * the cleaner gets no new orders until a new check is submitted; orders
+ * already assigned are untouched.
+ */
+export async function rejectEquipmentCheckAction(
+  cleanerId: string,
+  checkId: string,
+  reason: string
+): Promise<CleanerActivationResult> {
+  const { error: authError } = await assertRole(['admin']);
+  if (authError) return { success: false, error: authError };
+
+  const trimmed = typeof reason === 'string' ? reason.trim() : '';
+  if (trimmed.length === 0) {
+    return { success: false, error: 'Skriv en begrunnelse — renseren får se den' };
+  }
+  if (trimmed.length > EQUIPMENT_CHECK_REJECTION_REASON_MAX) {
+    return {
+      success: false,
+      error: `Begrunnelsen kan være maks ${EQUIPMENT_CHECK_REJECTION_REASON_MAX} tegn`,
+    };
+  }
+
+  // Only the newest check decides whether the cleaner gets orders, so only
+  // that one can be rejected.
+  const latestChecks = await getLatestEquipmentChecks([cleanerId]);
+  if (latestChecks === null) {
+    return { success: false, error: 'Kunne ikke hente kontrollen' };
+  }
+  if (latestChecks.get(cleanerId)?.id !== checkId) {
+    return { success: false, error: 'Bare den nyeste kontrollen kan avvises' };
+  }
+
+  const rejected = await rejectEquipmentCheck(checkId, cleanerId, trimmed);
+  if (!rejected) {
+    return { success: false, error: 'Kunne ikke avvise kontrollen' };
+  }
+
+  // Never throws; a lost e-mail must not fail the rejection.
+  await sendCleanerEquipmentCheckRejectedEmail(checkId);
+
+  revalidateCleaner(cleanerId);
+  revalidatePath('/admin');
   return { success: true };
 }

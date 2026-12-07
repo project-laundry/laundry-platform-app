@@ -119,6 +119,11 @@
   - **Validation:** 1900–2100 (DB); onboarding requires ≤ current year
 - `machine_condition` (enum → [CleanerMachineCondition](#cleanermachinecondition), nullable) - Self-reported machine condition
   - **Note:** All four machine fields are `NULL` for profiles created before they were stored (migration `20260916120000`).
+- `has_dryer` (boolean, required) - Whether the cleaner has a tumble dryer
+  - **Default:** `false`
+  - **Set by:** onboarding step 3 («Har du tørketrommel?») and the cleaner settings page. Adds the dryer task and photo to the equipment check.
+- `machine_photo_path` (text, nullable) - Path in the private storage bucket `cleaner-equipment` of the washing machine photo from onboarding step 3 (`<user id>/registration.jpg`)
+  - **Note:** `NULL` for profiles created before the photo was stored (migration `20261202120000`). Also decides whether the approval starts the first equipment check period (see CleanerEquipmentCheck).
 - `weekly_schedule` (jsonb, required) - Weekdays the cleaner takes pickups
   - **Format:** `{"mon": true, "tue": true, "wed": true, "thu": true, "fri": true, "sat": false, "sun": false}`
   - **Default:** Mon–Fri (`DEFAULT_WEEKLY_SCHEDULE` in `lib/config/cleaner-options.ts`, same as the column default)
@@ -144,6 +149,7 @@
 
 - Belongs to User
 - Has many Orders (assigned orders)
+- Has many CleanerEquipmentChecks
 
 **Indexes:**
 
@@ -589,6 +595,28 @@
 - Service role only: RLS is enabled with no policies and anon/authenticated hold no grants.
 - Never stores a name or an e-mail address. The cleaner's note and the customer's message are stored as written.
 - Index on `(order_id, created_at)`; the feed is read oldest first.
+
+### CleanerEquipmentCheck
+
+**Description:** One submitted equipment check of a cleaner (`/dashboard/cleaner/equipment-check`): the tasks they confirmed and the photos they took.
+
+**Fields:**
+
+- `id` (UUID, PK) - Made up by the form when it opens; the photos are stored under it
+- `cleaner_id` (UUID, FK → cleaners, ON DELETE CASCADE)
+- `submitted_at` (timestamp) - The check is valid for `EQUIPMENT_CHECK_INTERVAL_DAYS` days from here
+- `had_dryer` (boolean) - `cleaners.has_dryer` at submit time
+- `confirmed_tasks` (JSONB) - Array of task ids from `EQUIPMENT_CHECK_TASKS` (`lib/config/equipment-check.ts`)
+- `photos` (JSONB) - `{ "<photo kind>": "<storage path>" }`, kinds from `EQUIPMENT_CHECK_PHOTOS`; paths in the bucket `cleaner-equipment` (`<user id>/checks/<check id>/<kind>.jpg`)
+- `rejected_at` (timestamp, nullable) / `rejection_reason` (text, nullable, max 500) - Set together when an admin rejects the check
+
+**Notes:**
+
+- View `cleaner_latest_equipment_checks`: the newest row per cleaner (`security_invoker`).
+- Whether a cleaner may get orders is derived, never stored: `equipmentCheckStatus` in `lib/config/equipment-check.ts`.
+- Written only with the service role; RLS is enabled with no policies and anon/authenticated hold no grants. The bucket has no storage policies.
+
+**Indexes:** (`cleaner_id`, `submitted_at` DESC)
 
 ### RateLimitHit
 

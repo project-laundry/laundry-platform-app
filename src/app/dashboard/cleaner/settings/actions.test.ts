@@ -36,6 +36,7 @@ const baseInput: CleanerSettingsInput = {
   machineCapacityKg: '8',
   machineYear: '2020',
   machineCondition: 'good',
+  hasDryer: false,
   isAcceptingOrders: true,
   weeklySchedule: {
     mon: true,
@@ -238,6 +239,15 @@ describe('updateCleanerSettingsAction', () => {
     expect(updateCleanerProfile).toHaveBeenCalledWith(
       'cl-1',
       expect.objectContaining({ latitude: null, longitude: null })
+    );
+  });
+
+  it('stores the dryer answer', async () => {
+    await updateCleanerSettingsAction({ ...baseInput, hasDryer: true });
+
+    expect(updateCleanerProfile).toHaveBeenCalledWith(
+      'cl-1',
+      expect.objectContaining({ has_dryer: true })
     );
   });
 });

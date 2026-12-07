@@ -122,6 +122,8 @@ function ConfirmForm() {
             label="Tilstand"
             value={cleanerData.machineCondition ? machineConditionLabel(cleanerData.machineCondition) : ''}
           />
+          <SummaryRow label="Bilde av maskinen" value={cleanerData.machinePhotoUploaded ? 'Lastet opp' : 'Mangler'} />
+          <SummaryRow label="Tørketrommel" value={cleanerData.hasDryer ? 'Ja' : 'Nei'} />
         </SummaryGroup>
 
         <SummaryGroup title="Profil">

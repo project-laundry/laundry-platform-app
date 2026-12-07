@@ -2,15 +2,15 @@
 
 import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { AlertCircle, Camera, Loader2, Sparkles, WashingMachine } from 'lucide-react';
+import { AlertCircle, Camera, Check, Loader2, WashingMachine, Wind } from 'lucide-react';
 import { useCleanerOnboardingStore } from '@/stores/cleaner-onboarding-store';
 import { CleanerFlowSection, CleanerFlowShell } from '@/components/cleaner-flow/CleanerFlowShell';
 import { FormInput } from '@/components/forms/FormInput';
 import { FormSelect } from '@/components/forms/FormSelect';
 import { MACHINE_CONDITION_OPTIONS } from '@/lib/config/cleaner-options';
 import { validateYear } from '@/lib/validation/cleaner';
-import { recognizeMachineAction } from '../../actions';
-import { fileToJpegBase64, ImageResizeError } from './resize-image';
+import { fileToJpegBase64, ImageResizeError } from '@/lib/utils/resize-image';
+import { saveMachinePhotoAction } from '../../actions';
 import type { CleanerMachineCondition } from '@/types/database';
 
 const isWholePositive = (value: string) => /^\d+$/.test(value) && Number(value) > 0;
@@ -18,12 +18,16 @@ const isWholePositive = (value: string) => /^\d+$/.test(value) && Number(value) 
 type PhotoStatus =
   | { kind: 'idle' }
   | { kind: 'working' }
-  | { kind: 'applied' }
+  | { kind: 'saved'; message: string }
   | { kind: 'error'; message: string };
 
 const PHOTO_MESSAGES = {
-  no_machine: 'Vi fant ingen vaskemaskin i bildet. Prøv et bilde der hele maskinen og etiketten synes.',
-  unavailable: 'Bildegjenkjenning er ikke tilgjengelig akkurat nå. Fyll ut feltene manuelt.',
+  // The photo is stored in all three cases; only the pre-fill differs.
+  ok: 'Bildet er lagret. Forslag er fylt inn – sjekk at det stemmer, og rett det som er feil.',
+  no_machine:
+    'Bildet er lagret, men vi fant ingen vaskemaskin i det. Ta et nytt bilde der hele maskinen synes.',
+  unavailable: 'Bildet er lagret. Fyll ut feltene under.',
+  not_saved: 'Kunne ikke lagre bildet. Prøv igjen.',
   unreadable: 'Kunne ikke lese bildet. Prøv et annet bilde (JPEG eller PNG).',
 } as const;
 
@@ -45,6 +49,10 @@ function EquipmentForm() {
   const [machineCondition, setMachineCondition] = useState<CleanerMachineCondition | ''>(
     cleanerData?.machineCondition || ''
   );
+  const [hasDryer, setHasDryer] = useState<boolean | null>(
+    typeof cleanerData?.hasDryer === 'boolean' ? cleanerData.hasDryer : null
+  );
+  const [photoSaved, setPhotoSaved] = useState(cleanerData?.machinePhotoUploaded === true);
 
   const [errors, setErrors] = useState<Record<string, string>>({});
 
@@ -65,30 +73,41 @@ function EquipmentForm() {
     } catch (error) {
       setPhotoStatus({
         kind: 'error',
-        message: error instanceof ImageResizeError ? PHOTO_MESSAGES.unreadable : PHOTO_MESSAGES.unavailable,
+        message:
+          error instanceof ImageResizeError ? PHOTO_MESSAGES.unreadable : PHOTO_MESSAGES.not_saved,
       });
       return;
     }
 
-    const result = await recognizeMachineAction({ imageBase64, mediaType: 'image/jpeg' });
+    const result = await saveMachinePhotoAction({ imageBase64 });
 
-    if (result.status !== 'ok') {
-      setPhotoStatus({ kind: 'error', message: PHOTO_MESSAGES[result.status] });
+    if (!result.saved) {
+      setPhotoStatus({ kind: 'error', message: PHOTO_MESSAGES.not_saved });
       return;
     }
 
-    // Overwrite each field the model could read; leave the rest as typed.
-    const { brandModel, capacityKg, year, condition } = result.suggestion;
-    if (brandModel !== null) setMachineBrand(brandModel);
-    if (capacityKg !== null) setMachineCapacityKg(String(capacityKg));
-    if (year !== null) setMachineYear(String(year));
-    if (condition !== null) setMachineCondition(condition);
-    setErrors({});
-    setPhotoStatus({ kind: 'applied' });
+    // Stored — remember it right away so a page reload keeps the step complete.
+    setPhotoSaved(true);
+    updateCleanerData({ machinePhotoUploaded: true });
+
+    if (result.recognition.status === 'ok') {
+      // Overwrite each field the model could read; leave the rest as typed.
+      const { brandModel, capacityKg, year, condition } = result.recognition.suggestion;
+      if (brandModel !== null) setMachineBrand(brandModel);
+      if (capacityKg !== null) setMachineCapacityKg(String(capacityKg));
+      if (year !== null) setMachineYear(String(year));
+      if (condition !== null) setMachineCondition(condition);
+      setErrors({});
+    }
+    setPhotoStatus({ kind: 'saved', message: PHOTO_MESSAGES[result.recognition.status] });
   };
 
   const validate = (): boolean => {
     const newErrors: Record<string, string> = {};
+
+    if (!photoSaved) {
+      newErrors.photo = 'Ta et bilde av vaskemaskinen';
+    }
 
     if (!machineBrand.trim()) {
       newErrors.machineBrand = 'Merke og modell er påkrevd';
@@ -106,29 +125,44 @@ function EquipmentForm() {
       newErrors.machineCondition = 'Velg tilstand';
     }
 
+    if (hasDryer === null) {
+      newErrors.hasDryer = 'Velg ja eller nei';
+    }
+
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!validate() || !machineCondition) return;
+    if (!validate() || !machineCondition || hasDryer === null) return;
 
     updateCleanerData({
       machineBrand: machineBrand.trim(),
       machineCapacityKg,
       machineYear,
       machineCondition,
+      machinePhotoUploaded: true,
+      hasDryer,
     });
 
     router.push('/bli-renser/profile');
   };
 
   const isFormValid =
+    photoSaved &&
     machineBrand.trim() !== '' &&
     isWholePositive(machineCapacityKg) &&
     validateYear(machineYear) &&
-    machineCondition !== '';
+    machineCondition !== '' &&
+    hasDryer !== null;
+
+  const dryerButtonClass = (selected: boolean) =>
+    `flex-1 rounded-2xl border px-4 py-3 text-sm font-medium transition-all active:scale-[0.98] ${
+      selected
+        ? 'border-sea-green bg-sea-green/8 text-dark-gray'
+        : 'border-cream-dark bg-white text-dark-gray hover:border-sea-green/50'
+    }`;
 
   return (
     <CleanerFlowShell
@@ -137,13 +171,13 @@ function EquipmentForm() {
       ctaLabel="Fortsett til profil"
       canAdvance={isFormValid}
       isSubmitting={photoStatus.kind === 'working'}
-      submittingLabel="Analyserer bildet …"
+      submittingLabel="Lagrer bildet …"
     >
       <form id="equipment-form" onSubmit={handleSubmit}>
         <CleanerFlowSection
           icon={<Camera className="size-5" />}
           title="Ta bilde av maskinen"
-          hint="Valgfritt. Vi leser av merke, modell og kapasitet fra bildet og fyller ut feltene for deg."
+          hint="Påkrevd. Bildet lagres, og vi ser på det når vi går gjennom søknaden din. Vi leser også av merke, modell og kapasitet og fyller ut feltene for deg."
         >
           <input
             ref={fileInputRef}
@@ -165,13 +199,24 @@ function EquipmentForm() {
             ) : (
               <Camera className="size-4" />
             )}
-            {photoStatus.kind === 'working' ? 'Analyserer bildet …' : 'Velg bilde'}
+            {photoStatus.kind === 'working'
+              ? 'Lagrer bildet …'
+              : photoSaved
+                ? 'Ta nytt bilde'
+                : 'Ta bilde'}
           </button>
 
-          {photoStatus.kind === 'applied' && (
+          {photoSaved && photoStatus.kind === 'idle' && (
             <div className="flex items-start gap-2 rounded-2xl bg-cream/70 px-3.5 py-2.5 text-sm text-medium-gray">
-              <Sparkles className="mt-0.5 size-4 shrink-0 text-sea-green" />
-              <span>Forslag fylt inn fra bildet. Sjekk at det stemmer, og rett det som er feil.</span>
+              <Check className="mt-0.5 size-4 shrink-0 text-sea-green" />
+              <span>Bildet er lagret.</span>
+            </div>
+          )}
+
+          {photoStatus.kind === 'saved' && (
+            <div className="flex items-start gap-2 rounded-2xl bg-cream/70 px-3.5 py-2.5 text-sm text-medium-gray">
+              <Check className="mt-0.5 size-4 shrink-0 text-sea-green" />
+              <span>{photoStatus.message}</span>
             </div>
           )}
 
@@ -180,6 +225,10 @@ function EquipmentForm() {
               <AlertCircle className="mt-0.5 size-4 shrink-0" />
               <span>{photoStatus.message}</span>
             </div>
+          )}
+
+          {errors.photo && photoStatus.kind !== 'error' && (
+            <p className="text-sm text-red-600">{errors.photo}</p>
           )}
         </CleanerFlowSection>
 
@@ -224,6 +273,33 @@ function EquipmentForm() {
             required
             error={errors.machineCondition}
           />
+        </CleanerFlowSection>
+
+        <CleanerFlowSection
+          icon={<Wind className="size-5" />}
+          title="Har du tørketrommel?"
+          hint="Har du en, tar du også med lofilteret i utstyrskontrollen."
+          delay={180}
+        >
+          <div className="flex gap-3">
+            <button
+              type="button"
+              aria-pressed={hasDryer === true}
+              onClick={() => setHasDryer(true)}
+              className={dryerButtonClass(hasDryer === true)}
+            >
+              Ja
+            </button>
+            <button
+              type="button"
+              aria-pressed={hasDryer === false}
+              onClick={() => setHasDryer(false)}
+              className={dryerButtonClass(hasDryer === false)}
+            >
+              Nei
+            </button>
+          </div>
+          {errors.hasDryer && <p className="text-sm text-red-600">{errors.hasDryer}</p>}
         </CleanerFlowSection>
       </form>
     </CleanerFlowShell>

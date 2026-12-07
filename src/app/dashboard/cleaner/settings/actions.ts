@@ -31,6 +31,7 @@ export interface CleanerSettingsInput {
   machineCapacityKg: string;
   machineYear: string;
   machineCondition: CleanerMachineCondition | '';
+  hasDryer: boolean;
   isAcceptingOrders: boolean;
   weeklySchedule: WeeklySchedule;
 }
@@ -134,6 +135,7 @@ export async function updateCleanerSettingsAction(
       machine_capacity_kg: machineCapacityKg,
       machine_year: Number(input.machineYear),
       machine_condition: input.machineCondition,
+      has_dryer: input.hasDryer === true,
       is_accepting_orders: input.isAcceptingOrders === true,
       weekly_schedule: weeklySchedule,
     };
@@ -160,6 +162,7 @@ export async function updateCleanerSettingsAction(
 
     revalidatePath('/dashboard/cleaner');
     revalidatePath('/dashboard/cleaner/settings');
+    revalidatePath('/dashboard/cleaner/equipment-check');
     return { success: true };
   } catch (error) {
     console.error('Unexpected error in updateCleanerSettingsAction:', error);

@@ -1,7 +1,19 @@
 import { redirect } from 'next/navigation';
 import Link from 'next/link';
 import { AppHeader } from '@/components/layout/AppHeader';
-import { Ban, ChevronRight, Hourglass, Mail, Phone, Settings, Star, Wallet, XCircle } from 'lucide-react';
+import {
+  Ban,
+  ChevronRight,
+  ClipboardCheck,
+  Hourglass,
+  Mail,
+  Phone,
+  Settings,
+  Star,
+  TriangleAlert,
+  Wallet,
+  XCircle,
+} from 'lucide-react';
 import { requireViewer } from '@/lib/auth/view-as';
 import { getCleanerByUserId } from '@/lib/database/cleaners';
 import { getOrdersByCleanerId, getCompletedOrdersByCleanerId } from '@/lib/database/orders';
@@ -12,6 +24,12 @@ import { formatKrExact } from '@/lib/config/pricing';
 import { monthLabel, payoutDueDate, summarizeCleanerMonth } from '@/lib/utils/payout';
 import { COMPANY, phoneHref } from '@/lib/config/company';
 import { getCleanerRating } from '@/lib/database/evaluations';
+import { getLatestEquipmentChecks } from '@/lib/database/equipment-checks';
+import {
+  EQUIPMENT_CHECK_PATH,
+  equipmentCheckStatus,
+  formatEquipmentCheckDay,
+} from '@/lib/config/equipment-check';
 import { SATISFACTION_QUESTION, formatRating, isCleanerRatingShown } from '@/lib/config/evaluation';
 
 /** NooraCare's contact details for the rejected / suspended screens — from
@@ -59,6 +77,11 @@ export default async function CleanerDashboardPage() {
   const historyOrders = isApproved ? await getCompletedOrdersByCleanerId(cleaner.id) : [];
   // Null when the read failed — the rating row is then left out.
   const rating = isApproved ? await getCleanerRating(cleaner.id) : null;
+  // Null when the read failed — both equipment check blocks are then left out.
+  const latestChecks = isApproved ? await getLatestEquipmentChecks([cleaner.id]) : null;
+  const equipmentStatus = latestChecks
+    ? equipmentCheckStatus(cleaner, latestChecks.get(cleaner.id) ?? null)
+    : null;
   const today = todayInOslo();
   const currentMonth = today.slice(0, 7);
   const monthSummary = summarizeCleanerMonth(historyOrders, currentMonth);
@@ -182,6 +205,31 @@ export default async function CleanerDashboardPage() {
 
           {isApproved && (
             <>
+              {/* No valid equipment check = no new orders. Shown above the work so it cannot be missed. */}
+              {equipmentStatus && equipmentStatus.state !== 'valid' && (
+                <Link
+                  href={EQUIPMENT_CHECK_PATH}
+                  className="mb-4 flex items-center gap-3 rounded-3xl border border-amber-200 bg-amber-50 px-5 py-4 transition-colors hover:border-amber-300"
+                >
+                  <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-white text-amber-800">
+                    <TriangleAlert className="size-5" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-medium text-amber-900">
+                      Du får ingen nye oppdrag
+                    </span>
+                    <span className="block text-sm text-amber-800">
+                      {equipmentStatus.state === 'rejected'
+                        ? 'Utstyrskontrollen ble ikke godkjent. Send inn en ny.'
+                        : equipmentStatus.state === 'expired'
+                          ? `Utstyrskontrollen gikk ut ${formatEquipmentCheckDay(equipmentStatus.validUntil)}. Send inn en ny.`
+                          : 'Gjør utstyrskontrollen for å ta imot oppdrag.'}
+                    </span>
+                  </span>
+                  <ChevronRight className="size-4 shrink-0 text-amber-800" />
+                </Link>
+              )}
+
               {/* The work first — the cleaner opens this on the phone at the door. */}
               <CleanerOrderList
                 orders={activeOrders}
@@ -238,6 +286,25 @@ export default async function CleanerDashboardPage() {
                     </span>
                   )}
                 </div>
+              )}
+
+              {/* Equipment check — one compact row while it is valid. */}
+              {equipmentStatus?.state === 'valid' && (
+                <Link
+                  href={EQUIPMENT_CHECK_PATH}
+                  className="mt-3 flex items-center gap-3 rounded-3xl border border-cream-dark/80 bg-warm-white/80 px-5 py-4 shadow-[var(--shadow-card)] backdrop-blur transition-colors hover:border-sea-green/50"
+                >
+                  <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-sea-green/12 text-sea-green">
+                    <ClipboardCheck className="size-5" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-medium text-dark-gray">Utstyrskontroll</span>
+                    <span className="block truncate text-sm text-medium-gray">
+                      Gyldig til {formatEquipmentCheckDay(equipmentStatus.validUntil)}
+                    </span>
+                  </span>
+                  <ChevronRight className="size-4 shrink-0 text-medium-gray" />
+                </Link>
               )}
             </>
           )}

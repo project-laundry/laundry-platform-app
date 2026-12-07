@@ -6,6 +6,7 @@ import {
 } from '@/lib/config/pricing';
 import { PICKUP_TIME_RANGE } from '@/lib/config/pickup-times';
 import { serviceAreaText } from '@/lib/config/postal-codes';
+import { EQUIPMENT_CHECK_INTERVAL_DAYS } from '@/lib/config/equipment-check';
 
 /** Cleaner FAQ shown on the cleaner landing page (/bli-renser). */
 export const CLEANER_FAQ = {
@@ -15,7 +16,11 @@ export const CLEANER_FAQ = {
   },
   needs: {
     q: 'Hva trenger jeg?',
-    a: `En egen vaskemaskin hjemme, en adresse i ${serviceAreaText('eller')} og mulighet til å hente og levere tøy hos kunder i byen din.`,
+    a: `En egen vaskemaskin hjemme, en adresse i ${serviceAreaText('eller')} og mulighet til å hente og levere tøy hos kunder i byen din. Når du registrerer deg, tar du et bilde av vaskemaskinen.`,
+  },
+  equipmentCheck: {
+    q: 'Hva er utstyrskontrollen?',
+    a: `Hver ${EQUIPMENT_CHECK_INTERVAL_DAYS}. dag rengjør du vaskemaskinen etter en kort liste (blant annet avløpsfilter, såpeskuff og gummilist), krysser av i dashbordet ditt og tar tre bilder. Har du tørketrommel, tar du også med lofilteret. Du får en e-post før kontrollen går ut. Uten gyldig kontroll får du ingen nye oppdrag.`,
   },
   driving: {
     q: 'Må jeg hente eller levere tøy?',

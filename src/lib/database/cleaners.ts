@@ -4,6 +4,8 @@ import type { PostgrestError } from '@supabase/supabase-js';
 import { createAdminClient } from '@/lib/supabase/admin';
 import type { Cleaner, CleanerVerificationStatus, User, Weekday } from '@/types/database';
 import { getWeekdayFromDate, isWeekdayInSchedule } from '@/lib/utils/date';
+import { getLatestEquipmentChecks } from '@/lib/database/equipment-checks';
+import { filterByValidEquipmentCheck } from '@/lib/config/equipment-check';
 import { ACTIVE_STATUSES } from '@/lib/utils/order-status';
 
 /** Every non-terminal status an order with a cleaner can have. */
@@ -58,6 +60,21 @@ export async function selectCleanerWithLeastWorkload(cleaners: Cleaner[]): Promi
 }
 
 /**
+ * Keeps the cleaners whose equipment check is valid (see
+ * lib/config/equipment-check.ts). A cleaner without a valid check gets no new
+ * orders. Fails closed: when the checks cannot be read, nobody is available —
+ * the same outcome as when the cleaners query itself fails.
+ */
+async function withValidEquipmentCheck(cleaners: Cleaner[]): Promise<Cleaner[]> {
+  if (cleaners.length === 0) return [];
+
+  const latestChecks = await getLatestEquipmentChecks(cleaners.map((cleaner) => cleaner.id));
+  if (latestChecks === null) return [];
+
+  return filterByValidEquipmentCheck(cleaners, latestChecks);
+}
+
+/**
  * Find an available cleaner for a customer based on matching criteria
  * @param customerCity - The city from customer's address
  * @param pickupWeekday - The date of the scheduled pickup
@@ -83,8 +100,11 @@ export async function findAvailableCleaner(
     return null;
   }
 
+  // Only cleaners with a valid equipment check get new orders.
+  const eligibleCleaners = await withValidEquipmentCheck(cleaners);
+
   // Filter by criteria
-  const matchingCleaners = cleaners.filter((cleaner) => {
+  const matchingCleaners = eligibleCleaners.filter((cleaner) => {
     // Skip excluded cleaners
     if (excludeCleanerIds.includes(cleaner.id)) {
       return false;
@@ -125,7 +145,8 @@ export async function getAvailableCleanersForCity(city: string): Promise<Cleaner
     return [];
   }
 
-  return cleaners;
+  // Only cleaners with a valid equipment check get new orders.
+  return withValidEquipmentCheck(cleaners);
 }
 
 /**

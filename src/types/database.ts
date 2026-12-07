@@ -110,6 +110,10 @@ export interface Cleaner {
   machine_capacity_kg: number | null;
   machine_year: number | null;
   machine_condition: CleanerMachineCondition | null;
+  // Tumble dryer (onboarding step 3 / settings) — adds the dryer task and photo to the equipment check
+  has_dryer: boolean;
+  // Storage path of the washing machine photo from onboarding (null for profiles created before it was stored)
+  machine_photo_path: string | null;
   weekly_schedule: WeeklySchedule;
   is_accepting_orders: boolean;
   created_at: string;
@@ -350,6 +354,21 @@ export interface OrderEvaluation {
   /** Keyed by the question ids in lib/config/evaluation.ts. */
   answers: Record<string, number | string | null>;
   created_at: string;
+}
+
+/** One submitted equipment check of a cleaner (cleaner_equipment_checks). */
+export interface CleanerEquipmentCheck {
+  id: string;
+  cleaner_id: string;
+  submitted_at: string;
+  /** cleaners.has_dryer at the time of the check. */
+  had_dryer: boolean;
+  /** Task ids from EQUIPMENT_CHECK_TASKS in lib/config/equipment-check.ts. */
+  confirmed_tasks: string[];
+  /** Photo kind (lib/config/equipment-check.ts) → storage path. */
+  photos: Record<string, string>;
+  rejected_at: string | null;
+  rejection_reason: string | null;
 }
 
 /**

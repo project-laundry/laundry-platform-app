@@ -14,9 +14,14 @@ const ROUTE_REQUIREMENTS: Record<string, (data: StoredData) => boolean> = {
   '/bli-renser/business': () => true,
   '/bli-renser/services': (d) => !!d?.businessType,
   '/bli-renser/equipment': (d) => !!d?.businessType && !!d?.baseStreet,
-  '/bli-renser/profile': (d) => !!d?.businessType && !!d?.baseStreet && !!d?.machineBrand,
+  '/bli-renser/profile': (d) =>
+    !!d?.businessType && !!d?.baseStreet && !!d?.machineBrand && d?.machinePhotoUploaded === true,
   '/bli-renser/confirm': (d) =>
-    !!d?.businessType && !!d?.baseStreet && !!d?.machineBrand && !!d?.displayName,
+    !!d?.businessType &&
+    !!d?.baseStreet &&
+    !!d?.machineBrand &&
+    d?.machinePhotoUploaded === true &&
+    !!d?.displayName,
 };
 
 export function StepGuard({ children }: { children: React.ReactNode }) {
