@@ -65,7 +65,7 @@ export async function GET(request: Request): Promise<Response> {
   for (const cleaner of cleaners) {
     const status = equipmentCheckStatus(cleaner, latestChecks.get(cleaner.id) ?? null, now);
 
-    // TEMP(equipment-check-intro) START — one-time e-mail on 8 December 2026 to
+    // TEMP(equipment-check-intro) START — one-time e-mail on 7 December 2026 to
     // cleaners from before the equipment check. Delete this block after that day.
     if (status.state === 'missing' && date === TEMP_INTRO_SEND_DATE) {
       if (await sendTempEquipmentCheckIntroEmail(cleaner)) {
