@@ -1,4 +1,4 @@
-// TEMP(equipment-check-intro) — DELETE THIS FILE after 8 December 2026.
+// TEMP(equipment-check-intro) — DELETE THIS FILE after 7 December 2026.
 //
 // One-time e-mail to the cleaners who were approved before the equipment
 // check existed (issue #194). They have no check and no stored machine photo
@@ -33,7 +33,7 @@ import {
 import { CUSTOMER_EMAIL_FROM, sendEmail } from '@/lib/email/send';
 
 /** The one Oslo calendar day (YYYY-MM-DD) the cron sends this e-mail. */
-export const TEMP_INTRO_SEND_DATE = '2026-12-08';
+export const TEMP_INTRO_SEND_DATE = '2026-12-07';
 
 export function buildTempEquipmentCheckIntroEmail(
   details: { fullName: string; hasDryer: boolean },

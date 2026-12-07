@@ -51,7 +51,7 @@ beforeEach(() => {
   m(getCleanersForEquipmentReminder).mockResolvedValue([cleaner('none'), cleaner('fresh')]);
   m(getLatestEquipmentChecks).mockResolvedValue(
     new Map([
-      ['fresh', { submitted_at: '2026-12-07T12:00:00Z', rejected_at: null, rejection_reason: null }],
+      ['fresh', { submitted_at: '2026-12-06T12:00:00Z', rejected_at: null, rejection_reason: null }],
     ])
   );
   m(sendEmail).mockResolvedValue({ ok: true });
@@ -63,12 +63,12 @@ afterEach(() => {
 });
 
 describe('one-time equipment check intro e-mail', () => {
-  it('goes to the cleaner without a check on 8 December 2026', async () => {
-    vi.setSystemTime(new Date('2026-12-08T07:00:00Z'));
+  it('goes to the cleaner without a check on 7 December 2026', async () => {
+    vi.setSystemTime(new Date('2026-12-07T10:00:00Z'));
 
     const response = await call();
 
-    expect(await response.json()).toEqual({ date: '2026-12-08', sent: 1, failed: 0 });
+    expect(await response.json()).toEqual({ date: '2026-12-07', sent: 1, failed: 0 });
     expect(sendEmail).toHaveBeenCalledTimes(1);
     expect(m(sendEmail).mock.calls[0][0]).toMatchObject({
       to: ['none@nooracare.no'],
@@ -77,23 +77,23 @@ describe('one-time equipment check intro e-mail', () => {
     });
   });
 
-  it('is not sent on any other day', async () => {
-    vi.setSystemTime(new Date('2026-12-09T07:00:00Z'));
+  it('is not sent by the scheduled run the day after', async () => {
+    vi.setSystemTime(new Date('2026-12-08T07:00:00Z'));
 
     const response = await call();
 
-    expect(await response.json()).toEqual({ date: '2026-12-09', sent: 0, failed: 0 });
+    expect(await response.json()).toEqual({ date: '2026-12-08', sent: 0, failed: 0 });
     expect(sendEmail).not.toHaveBeenCalled();
   });
 
   it('counts a failed send', async () => {
-    vi.setSystemTime(new Date('2026-12-08T07:00:00Z'));
+    vi.setSystemTime(new Date('2026-12-07T10:00:00Z'));
     m(sendEmail).mockResolvedValue({ ok: false, error: 'boom' });
 
     const response = await call();
 
     expect(response.status).toBe(502);
-    expect(await response.json()).toEqual({ date: '2026-12-08', sent: 0, failed: 1 });
+    expect(await response.json()).toEqual({ date: '2026-12-07', sent: 0, failed: 1 });
   });
 });
 
