@@ -16,10 +16,9 @@ Run this the evening before and again ~1 hour before the demo. Use **staging** (
 |------|---------|-------|
 | Customer | a **fresh** email you control | Signing up live is part of the demo. Have a second fresh email as backup. |
 | Cleaner | approved, `is_accepting_orders = true`, base city = demo city, weekly schedule includes the pickup weekday | Check in `/admin/cleaners`. If none, run `npm run seed:test-users -- --count=2 --city=Bergen` against staging and activate one. |
-| Driver | a driver in the same city | `/admin/drivers` |
 | Admin | your admin login | |
 
-Keep four browser profiles/windows open (customer, cleaner, driver, admin) so you never log out mid-demo.
+Keep three browser profiles/windows open (customer, cleaner, admin) so you never log out mid-demo. There is no driver in this version — the cleaner picks up and delivers.
 
 ## 2. Public pages (5 min)
 
@@ -51,31 +50,32 @@ Also test the abandoned checkout once: start checkout, cancel in Vipps. `/orders
 - [ ] `/admin/customers/[id]` shows the new customer and their order, with no «Abonnement» card.
 - [ ] `/admin/payments` has **no** payment yet (price is set by the cleaner).
 
-## 5. Driver: pickup leg
-
-Log in as the driver (or admin) on `/dashboard/driver`.
-
-- [ ] The order shows on the route for the pickup date. Route summary and map/geocoding look right (no missing coordinates warning).
-- [ ] Mark picked up → status `picked_up`.
-- [ ] Mark delivered to cleaner → status `in_cleaning`.
-- [ ] Customer dashboard reflects each step after refresh.
-
-## 6. Cleaner: price and mark ready (creates the Vipps charge)
+## 5. Cleaner: pickup
 
 Log in as the cleaner on `/dashboard/cleaner`.
 
-- [ ] The mission is in the list; `/dashboard/cleaner/[orderId]` opens.
-- [ ] "Mark ready" is blocked until wash details are registered (try it first, expect the error).
-- [ ] Register wash loads, ironing groups, weight and notes. Price shows the 500 kr minimum when the load is small, and the promo discount comes off after that.
-- [ ] Mark ready for delivery → status `ready_for_delivery`.
-- [ ] Within ~10 s: `/admin/payments` shows a captured payment for the discounted amount, and the Vipps MT app shows the charge.
+- [ ] The mission is in the list; `/dashboard/cleaner/[orderId]` opens and shows the customer's address, phone and instructions.
+- [ ] «Jeg har hentet tøyet» → status `picked_up`.
+- [ ] Customer dashboard reflects the step after refresh.
+- [ ] Admin fallback: «Marker som hentet» on `/admin/orders/[orderId]` does the same for an order still in `pickup_scheduled` (try it on a second order if you have one).
+
+## 6. Cleaner: count, wash and mark ready (creates the Vipps charge)
+
+Still on `/dashboard/cleaner/[orderId]`.
+
+- [ ] Count: set «Antall vask» (and the bedding sets to iron when ironing was ordered), add a note, «Bekreft opptelling» → status `ready_to_wash`. The price shows the 500 kr minimum when the count is small, and the promo discount comes off after that. The customer gets the e-mail «Vasken er talt opp».
+- [ ] A count that prices the order above the customer's estimate requires a note and sends the order to the customer for approval instead (`awaiting_price_approval`) — keep the count at or below the estimate for the main demo path.
+- [ ] «Start vask» is disabled until every item of the checklist is ticked → status `in_cleaning`.
+- [ ] Order with ironing: «Vasken er ferdig – start stryking» → status `in_ironing`.
+- [ ] «Tøyet er klart til levering» (tick the checklist, confirm) → status `ready_for_delivery`.
+- [ ] `/admin/payments` shows a payment for the discounted amount with status `pending`, and the Vipps MT app shows the charge. The charge is due the day after, so `pending` is normal, not a failure; the row becomes captured when Vipps draws the money.
 - [ ] Bonus: a 100 % promo code order completes with no payment row at all.
 
-## 7. Driver: delivery leg and rolling window
+## 7. Cleaner: delivery
 
-- [ ] `/dashboard/driver`: the order is now on the collection route (it does not wait for the estimated delivery date).
-- [ ] Mark collected → `out_for_delivery`; mark delivered → `completed`.
-- [ ] Customer dashboard: completed order in history, **no** new upcoming order (one-time orders do not regenerate), and the Vipps agreement shows as stopped in the MT app.
+- [ ] `/dashboard/cleaner/[orderId]` shows the delivery step the moment the order is ready (it does not wait for the estimated delivery date).
+- [ ] «Tøyet er levert» → `completed`. Admin fallback: «Marker som levert» on `/admin/orders/[orderId]`.
+- [ ] Customer dashboard: completed order in history, **no** new upcoming order (one-time orders do not regenerate). The Vipps agreement shows as stopped in the MT app once the charge is captured (at delivery for a 0 kr order).
 - [ ] Admin overview counts updated.
 
 ## 8. Cancellation and reschedule

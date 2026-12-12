@@ -384,7 +384,7 @@ The platform uses Vipps Recurring API for production payments with DIRECT_CAPTUR
 The platform exposes a single webhook endpoint, registered per Vipps environment with `npm run webhooks -- register …` (`scripts/manage-webhooks.ts`; the Vipps portal only lists webhooks). Production registration + verification steps live in `ENVIRONMENTS.md` → Launch checklist:
 
 1. **Recurring API Webhook**: `https://yourdomain.com/api/webhooks/vipps/recurring`
-   - Subscribe to all `recurring.charge.*` events (reserved, captured, canceled, refunded, failed, creation-failed)
+   - Subscribe to all `recurring.charge.*` events except `charge-reserved` (captured, canceled, refunded, failed, creation-failed — DIRECT_CAPTURE never emits `charge-reserved`)
    - Subscribe to all `recurring.agreement.*` events (activated, rejected, stopped, expired)
 
 The webhook uses HMAC-SHA256 signature verification with `VIPPS_WEBHOOK_SECRET` (or the endpoint-specific `VIPPS_WEBHOOK_SECRET_RECURRING`).
