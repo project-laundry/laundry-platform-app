@@ -33,6 +33,16 @@ export function monthLabel(monthKey: string): string {
   });
 }
 
+/** 'oktober 2026' for a 'YYYY-MM' key — the month heading on the admin payout page. */
+export function monthYearLabel(monthKey: string): string {
+  return `${monthLabel(monthKey)} ${monthKey.slice(0, 4)}`;
+}
+
+/** True for a well-formed 'YYYY-MM' key ('2026-10'); rejects '2026-13', '2026-1', '2026-10-01'. */
+export function isMonthKey(value: string): boolean {
+  return /^\d{4}-(0[1-9]|1[0-2])$/.test(value);
+}
+
 /** Sum of the stamped cleaner payout for the orders completed in a month.
  *  Only `completed` orders count — a payout is owed for delivered laundry only. */
 export function sumCleanerPayoutOreForMonth(
