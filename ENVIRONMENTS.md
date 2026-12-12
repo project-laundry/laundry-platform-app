@@ -25,7 +25,7 @@ migrations to the staging project → PR `develop` → `main` deploys to product
 
 | File | Trigger | Action |
 |------|---------|--------|
-| `.github/workflows/ci.yaml` | PRs | Spins up local Supabase, verifies generated types are committed |
+| `.github/workflows/ci.yaml` | PRs (and manual `workflow_dispatch`) | `unit` job: `npm run lint`, `npx next typegen && npx tsc --noEmit`, `npm test`. `test` job: `supabase db start` only — checks that a local Postgres boots from the committed migrations; it does not check generated types |
 | `.github/workflows/staging.yaml` | push to `develop` | `supabase db push` to the **staging** project |
 | `.github/workflows/production.yaml` | push to `main` | `supabase db push` to the **production** project |
 
@@ -33,6 +33,10 @@ Migrations are applied by CI via `supabase db push` against each project. Vercel
 are triggered automatically by its Git integration (Production from `main`, a branch-scoped
 Preview from `develop`). `supabase/config.toml` is committed so `supabase link`
 + `db push` behave consistently in CI.
+
+Lint, typecheck and tests run **only** on pull requests. A direct push to `develop` or `main`
+triggers nothing but the migration deploy — the pushed commit is never linted or tested by
+CI — so run `npm run lint && npx tsc --noEmit && npm test` locally before pushing.
 
 ## Environment variable matrix
 
@@ -138,7 +142,7 @@ details live — the footer, `/kontakt` and the legal pages all read from it.
    ```
    **Redeploy production** (Deployments → latest Production → ⋯ → Redeploy, or push to `main`) —
    server env vars only reach a new deployment. Run `list` once more: it must show one webhook with
-   URL `https://nooracare.no/api/webhooks/vipps/recurring` and all ten `recurring.*` events (the
+   URL `https://nooracare.no/api/webhooks/vipps/recurring` and all nine `recurring.*` events (ten for a webhook registered before December 2026, which also has the unused `charge-reserved`; the
    portal → *For developers* → *Webhooks* shows the same). Then `rm .env.vipps-production.local`.
 8. **Verify the production webhook end-to-end** (no money moves: a FLEXIBLE agreement has no
    initial charge and nothing is charged until a cleaner prices an order). Do it on

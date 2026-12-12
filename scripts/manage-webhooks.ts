@@ -24,7 +24,6 @@ const EVENT_PRESETS: Record<string, string[]> = {
     'recurring.agreement-rejected.v1',
     'recurring.agreement-stopped.v1',
     'recurring.agreement-expired.v1',
-    'recurring.charge-reserved.v1',
     'recurring.charge-captured.v1',
     'recurring.charge-canceled.v1',
     'recurring.charge-refunded.v1',

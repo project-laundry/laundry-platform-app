@@ -273,6 +273,16 @@ describe('charge events', () => {
     expect(sendPaymentFailedEmail).not.toHaveBeenCalled();
   });
 
+  it('acknowledges (200) a charge event with no handler (e.g. charge-reserved) without touching the payment', async () => {
+    m(getPaymentAgreementByProviderId).mockResolvedValue({ id: 'pa-1', status: 'active' });
+
+    const res = await post(chargePayload({ eventType: 'recurring.charge-reserved.v1' }));
+
+    expect(res.status).toBe(200);
+    expect(getPaymentByReference).not.toHaveBeenCalled();
+    expect(capturePaymentWithMetadata).not.toHaveBeenCalled();
+  });
+
   it('acknowledges (200) a captured charge with no payment row — a retry cannot fix that', async () => {
     m(getPaymentAgreementByProviderId).mockResolvedValue({ id: 'pa-1', status: 'active' });
     m(getPaymentByReference).mockResolvedValue(null);

@@ -7,7 +7,6 @@
 // Handles Vipps Recurring API webhook events:
 //
 // CHARGE EVENTS:
-// - recurring.charge-reserved.v1 → Authorize payment → Capture charge
 // - recurring.charge-captured.v1 → Complete payment
 // - recurring.charge-canceled.v1 → Mark payment as canceled → alert the admins when that leaves the order unpaid
 // - recurring.charge-refunded.v1 → Process refund
@@ -77,7 +76,6 @@ import { hasCapturedPayment, hasLivePayment } from '@/lib/utils/payment-status';
 
 // Charge webhook event types
 type VippsChargeEvent =
-  | 'recurring.charge-reserved.v1'
   | 'recurring.charge-captured.v1'
   | 'recurring.charge-canceled.v1'
   | 'recurring.charge-refunded.v1'
