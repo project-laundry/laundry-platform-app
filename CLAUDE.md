@@ -21,6 +21,7 @@ The application supports four user roles:
 - Avoid over-engineering - build what's needed now, not what might be needed later
 - Prefer existing patterns and libraries over custom solutions
 - Keep code readable and maintainable rather than clever
+- **Always choose the tidier path**: when two designs both work, take the one that keeps things cleanly separated and named for what they hold (e.g. a dedicated storage bucket and module per kind of data, a shared helper instead of a copy), even when reusing something that almost fits would be less code. Don't ask which one to take — pick the tidier one and say so
 - **Clean up unused code**: When removing a component, function, or import, always check if it's still used elsewhere. If not, delete the file/function entirely. Don't leave dead code in the codebase.
 - **Testing**: The project uses Vitest. Add unit or integration tests whenever you judge them necessary — especially for business logic, payment/webhook flows, and server actions (follow the existing patterns in `*.test.ts` files). Don't add tests for trivial changes or where setup cost outweighs the value (e.g. presentational components, given there's no component-test infra).
 

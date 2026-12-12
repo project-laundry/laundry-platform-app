@@ -28,11 +28,6 @@ import {
   equipmentCheckStatus,
 } from '@/lib/config/equipment-check';
 import { sendCleanerEquipmentCheckReminderEmail } from '@/lib/services/staff-emails';
-// TEMP(equipment-check-intro): remove this import with the block below.
-import {
-  TEMP_INTRO_SEND_DATE,
-  sendTempEquipmentCheckIntroEmail,
-} from '@/lib/services/temp-equipment-check-intro';
 import { todayInOslo } from '@/lib/utils/date';
 
 export const maxDuration = 60;
@@ -64,19 +59,6 @@ export async function GET(request: Request): Promise<Response> {
   let failed = 0;
   for (const cleaner of cleaners) {
     const status = equipmentCheckStatus(cleaner, latestChecks.get(cleaner.id) ?? null, now);
-
-    // TEMP(equipment-check-intro) START — one-time e-mail on 7 December 2026 to
-    // cleaners from before the equipment check. Delete this block after that day.
-    if (status.state === 'missing' && date === TEMP_INTRO_SEND_DATE) {
-      if (await sendTempEquipmentCheckIntroEmail(cleaner)) {
-        sent += 1;
-      } else {
-        failed += 1;
-      }
-      continue;
-    }
-    // TEMP(equipment-check-intro) END
-
     const kind = equipmentCheckReminderKind(status, date);
     const dueDate = equipmentCheckDueDate(status);
     if (!kind || !dueDate) continue;
