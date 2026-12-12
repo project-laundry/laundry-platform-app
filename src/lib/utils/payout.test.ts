@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
   historyMonthKey,
+  isMonthKey,
+  monthYearLabel,
   payoutDueDate,
   payoutPhase,
   summarizeCleanerMonth,
@@ -37,6 +39,23 @@ describe('monthLabel', () => {
   it('formats the Norwegian month name', () => {
     expect(monthLabel('2026-10')).toBe('oktober');
     expect(monthLabel('2026-01')).toBe('januar');
+  });
+});
+
+describe('monthYearLabel', () => {
+  it('appends the year to the Norwegian month name', () => {
+    expect(monthYearLabel('2026-10')).toBe('oktober 2026');
+  });
+});
+
+describe('isMonthKey', () => {
+  it('accepts zero-padded YYYY-MM only', () => {
+    expect(isMonthKey('2026-10')).toBe(true);
+    expect(isMonthKey('2026-01')).toBe(true);
+    expect(isMonthKey('2026-13')).toBe(false);
+    expect(isMonthKey('2026-1')).toBe(false);
+    expect(isMonthKey('2026-10-01')).toBe(false);
+    expect(isMonthKey('')).toBe(false);
   });
 });
 

@@ -54,7 +54,7 @@ import {
 import { CleanerActivationButton } from '../CleanerActivationButton';
 import { CleanerAcceptingOrdersButton } from '../CleanerAcceptingOrdersButton';
 import { CleanerRejectControl } from './CleanerRejectControl';
-import { RevealField } from './RevealField';
+import { RevealField } from '@/components/admin/RevealField';
 import { requireRole } from '@/lib/auth/require-role';
 
 const HISTORY_LIMIT = 10;
