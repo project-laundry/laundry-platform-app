@@ -69,6 +69,12 @@ export function NextPickupCard({ order }: { order: OrderWithRelations }) {
             <span className="truncate">{order.cleaner.display_name}</span>
           </p>
         )}
+        {order.status === 'pending_assignment' && (
+          <p className="flex items-center gap-2 text-medium-gray">
+            <User className="size-4 shrink-0 text-sea-green" />
+            <span>Vi venter på at en renser tar oppdraget</span>
+          </p>
+        )}
       </div>
 
       <div className="mt-3 flex items-center justify-between gap-3 border-t border-cream-dark/60 pt-3">

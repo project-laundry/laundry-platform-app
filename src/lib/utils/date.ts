@@ -72,29 +72,6 @@ export function yesterdayInOslo(now: Date = new Date()): string {
 }
 
 /**
- * Check if a weekday is available in a weekly schedule
- * @param schedule - The weekly schedule object
- * @param weekday - The weekday to check
- * @returns true if the weekday is available
- */
-export function isWeekdayInSchedule(
-  schedule: { mon: boolean; tue: boolean; wed: boolean; thu: boolean; fri: boolean; sat: boolean; sun: boolean },
-  weekday: Weekday
-): boolean {
-  const scheduleMap: Record<Weekday, boolean> = {
-    monday: schedule.mon,
-    tuesday: schedule.tue,
-    wednesday: schedule.wed,
-    thursday: schedule.thu,
-    friday: schedule.fri,
-    saturday: schedule.sat,
-    sunday: schedule.sun,
-  };
-
-  return scheduleMap[weekday];
-}
-
-/**
  * Get the next occurrence of a specific weekday after (or on) a start date
  * @param startDate - The starting date
  * @param targetWeekday - The target weekday to find

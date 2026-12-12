@@ -202,10 +202,11 @@ export async function assignCleanerToOrder(
 }
 
 /**
- * Automatic re-assignment after a decline: give the order to `cleanerId`
- * only while it is still waiting (pending_assignment, no cleaner). Returns
- * null when it no longer is — an admin assigned it or it was cancelled in
- * the meantime — so the caller never overwrites that.
+ * A cleaner takes an order from «Ledige oppdrag» (acceptOrderAction): give
+ * the order to `cleanerId` only while it is still waiting
+ * (pending_assignment, no cleaner). Returns null when it no longer is —
+ * another cleaner was first, an admin assigned it or it was cancelled — so
+ * the caller never overwrites that.
  */
 export async function assignCleanerToPendingOrder(
   orderId: string,
@@ -530,11 +531,90 @@ export async function getOrdersByCleanerId(
 }
 
 /**
- * Cleaner declines an order - resets to pending_assignment
- * Adds cleaner to declined_by_cleaner_ids to avoid re-assignment.
+ * What a cleaner may see of an order BEFORE taking it: where, when and what
+ * the customer says they send. Never the customer's name, phone or
+ * instructions — those appear on the order page once the order is theirs.
+ */
+export type AvailableOrder = Pick<
+  Order,
+  | 'id'
+  | 'order_number'
+  | 'scheduled_date'
+  | 'delivery_date'
+  | 'street'
+  | 'postal_code'
+  | 'city'
+  | 'customer_estimate'
+  | 'declined_by_cleaner_ids'
+>;
+
+const AVAILABLE_ORDER_SELECT =
+  'id, order_number, scheduled_date, delivery_date, street, postal_code, city, customer_estimate, declined_by_cleaner_ids';
+
+/**
+ * «Ledige oppdrag» for one cleaner: every order in `city` that waits for a
+ * cleaner, has its pickup today (Norwegian calendar) or later and was not
+ * given back by this cleaner, soonest pickup first. Null when the read failed
+ * (logged) — the dashboard then shows an error line, never an empty list.
+ */
+export async function getAvailableOrdersForCleaner(
+  cleanerId: string,
+  city: string
+): Promise<AvailableOrder[] | null> {
+  const supabase = createAdminClient();
+
+  const { data, error } = await supabase
+    .from('orders')
+    .select(AVAILABLE_ORDER_SELECT)
+    .eq('status', 'pending_assignment')
+    .is('cleaner_id', null)
+    .ilike('city', city)
+    .gte('scheduled_date', todayInOslo())
+    .order('scheduled_date', { ascending: true });
+
+  if (error) {
+    console.error('[getAvailableOrdersForCleaner] Error fetching orders:', error);
+    return null;
+  }
+
+  // In JavaScript on purpose: declined_by_cleaner_ids is NULL on most rows,
+  // and a `not.cs` filter in the query would drop those rows.
+  return (data as AvailableOrder[]).filter(
+    (order) => !(order.declined_by_cleaner_ids ?? []).includes(cleanerId)
+  );
+}
+
+/** What the daily «Oppdrag uten renser» e-mail needs of an order. */
+export type WaitingOrder = Pick<Order, 'id' | 'order_number' | 'city' | 'scheduled_date' | 'created_at'>;
+
+/**
+ * Every order that waits for a cleaner, soonest pickup first. Null when the
+ * read failed (logged), so the cron route can answer 500 instead of "nothing
+ * to report".
+ */
+export async function getOrdersWaitingForCleaner(): Promise<WaitingOrder[] | null> {
+  const supabase = createAdminClient();
+
+  const { data, error } = await supabase
+    .from('orders')
+    .select('id, order_number, city, scheduled_date, created_at')
+    .eq('status', 'pending_assignment')
+    .order('scheduled_date', { ascending: true });
+
+  if (error) {
+    console.error('[getOrdersWaitingForCleaner] Error fetching orders:', error);
+    return null;
+  }
+
+  return data as WaitingOrder[];
+}
+
+/**
+ * The cleaner gives the order back: it returns to pending_assignment and is
+ * listed under «Ledige oppdrag» again. The cleaner is added to
+ * declined_by_cleaner_ids, so the same cleaner is not offered it again.
  * Returns null when the cleaner does not hold the order or it is no longer
- * pickup_scheduled. The caller (declineCleanerOrder) then tries to hand the
- * order to the next available cleaner with assignCleanerToPendingOrder.
+ * pickup_scheduled.
  */
 export async function declineOrder(
   orderId: string,

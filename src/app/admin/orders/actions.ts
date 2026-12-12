@@ -229,7 +229,7 @@ export async function updateOrderDetailsAction(
   // the pickup date itself changed — an address or delivery-date edit sends
   // nothing. `order` is the row as read before the write. Never throws.
   if (scheduledDate !== order.scheduled_date) {
-    await sendPickupRescheduledEmail(orderId, order, 'admin');
+    await sendPickupRescheduledEmail(orderId, order);
     // The cleaner who holds the order gets «Ny hentedato» — this action never
     // changes the cleaner, and nothing else tells them. Sends nothing when the
     // order has no cleaner. Never throws (lib/services/staff-emails.ts).

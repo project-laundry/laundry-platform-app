@@ -247,17 +247,16 @@ export function buildOrderConfirmationEmail(
     order.subscription && order.subscription.frequency !== 'on_demand' ? order.subscription : null;
   const estimate = order.customer_estimate;
   const pickupDate = formatLongDate(order.scheduled_date);
-  // #30: no cleaner was matched at checkout. The pickup date and address the
-  // customer chose still stand — only the cleaner is missing — so the order is
-  // confirmed like any other and the intro adds that we are assigning a
-  // cleaner (no deadline promised); the customer hears from us again when an
-  // admin assigns (buildCleanerConfirmedEmail).
+  // Every order is created without a cleaner. The pickup date and address the
+  // customer chose stand, so the order is confirmed and the intro adds that
+  // the mission is with the cleaners in the area (no deadline promised); the
+  // customer hears from us again when one takes it (buildCleanerConfirmedEmail).
   const awaitingCleaner = order.status === 'pending_assignment';
 
   let intro: string;
   if (awaitingCleaner) {
     intro =
-      'Takk for bestillingen! Hentingen din er bekreftet. Vi tildeler nå en lokal renser – du trenger ikke gjøre noe, og du får en e-post så snart renseren er på plass.';
+      'Takk for bestillingen! Hentingen din er bekreftet. Oppdraget er sendt til godkjente rensere i området – du trenger ikke gjøre noe, og du får en e-post så snart en renser har tatt det.';
   } else if (subscription) {
     intro = 'Takk for bestillingen! Abonnementet ditt er i gang, og første henting er bekreftet.';
   } else {
@@ -861,7 +860,7 @@ export function buildPickupReminderEmail(
   blocks.push(
     paragraph(WASH_RULE_CUSTOMER_TEXT),
     paragraph(
-      'Stemmer ikke noe? Du kan fortsatt endre adresse, beskjeder og hentedato på bestillingssiden.'
+      'Stemmer ikke noe? Du kan fortsatt endre adresse og beskjeder på bestillingssiden.'
     ),
     button('Se eller endre bestillingen', orderUrl(order, options)),
     closing()
@@ -961,15 +960,13 @@ export function buildOrderCancelledEmail(
 export interface PickupDateChange {
   /** orders.scheduled_date before the change (YYYY-MM-DD). The order passed to the builder already carries the new date. */
   previousPickupDate: string;
-  /** Who moved the pickup: the customer on the reschedule page, or an admin in the order edit form. */
-  changedBy: 'customer' | 'admin';
 }
 
 /**
- * Sent when the pickup date of a not-yet-picked-up order changes: old date →
- * new date, with the address and the pickup instructions, so the customer
- * has it in writing. When an admin moved the pickup the customer did not ask
- * for it, so the wording says "vi" and invites a reply.
+ * Sent when an admin changes the pickup date of a not-yet-picked-up order
+ * (customers cannot move it themselves): old date → new date, with the
+ * address and the pickup instructions, so the customer has it in writing.
+ * The customer did not do this, so the wording says "vi" and invites a reply.
  */
 export function buildPickupRescheduledEmail(
   order: OrderForCustomerEmail,
@@ -977,15 +974,10 @@ export function buildPickupRescheduledEmail(
   options: CustomerEmailOptions
 ): CustomerEmail {
   const newDate = formatLongDate(order.scheduled_date);
-  const byAdmin = change.changedBy === 'admin';
 
   const blocks: Block[] = [
     greeting(order),
-    paragraph(
-      byAdmin
-        ? `Vi har endret hentedatoen for bestilling #${order.order_number}.`
-        : `Vi bekrefter at hentedatoen for bestilling #${order.order_number} er endret.`
-    ),
+    paragraph(`Vi har endret hentedatoen for bestilling #${order.order_number}.`),
     heading('Henting'),
     rows([
       { label: 'Ny dato', value: newDate, strong: true },
@@ -999,13 +991,11 @@ export function buildPickupRescheduledEmail(
     blocks.push(paragraph(`Henteinstruksjoner: ${instructions}`));
   }
 
-  if (byAdmin) {
-    blocks.push(
-      paragraph('Passer ikke den nye datoen? Gi oss beskjed ved å svare på denne e-posten.')
-    );
-  }
-
-  blocks.push(button('Se bestillingen', orderUrl(order, options)), closing());
+  blocks.push(
+    paragraph('Passer ikke den nye datoen? Gi oss beskjed ved å svare på denne e-posten.'),
+    button('Se bestillingen', orderUrl(order, options)),
+    closing()
+  );
 
   return finishCustomer(
     `Ny hentedato for bestilling #${order.order_number}: ${newDate}`,
@@ -1069,13 +1059,13 @@ export function buildDeliveryDateChangedEmail(
 // ─── #30 Cleaner confirmed ──────────────────────────────────────────────────
 
 /**
- * Sent when an admin assigns a cleaner to an order that was waiting for one
- * (pending_assignment → pickup_scheduled). Names the cleaner and repeats the
- * pickup date the order has now and the address. The pickup itself was
- * already confirmed, so this announces the cleaner, not the date. The copy stands on its
- * own — it never refers back to an earlier e-mail — because it is also what
- * the customer gets when a cleaner declined a confirmed order and the admin
- * assigns a new one.
+ * Sent when a cleaner takes an order from «Ledige oppdrag», or an admin
+ * assigns one to an order that was waiting (pending_assignment →
+ * pickup_scheduled). Names the cleaner and repeats the pickup date and the
+ * address. The pickup itself was already confirmed, so this announces the
+ * cleaner, not the date. The copy stands on its own — it never refers back to
+ * an earlier e-mail — because the customer gets it again when a cleaner gave
+ * the order back and another one takes it.
  */
 export function buildCleanerConfirmedEmail(
   order: OrderForCustomerEmail,
@@ -1112,6 +1102,45 @@ export function buildCleanerConfirmedEmail(
   return finishCustomer(
     `Renseren din er på plass – henting ${pickupDate} (bestilling #${order.order_number})`,
     'Renseren din er på plass',
+    blocks,
+    options
+  );
+}
+
+// ─── Cleaner withdrew ───────────────────────────────────────────────────────
+
+/**
+ * Sent when the cleaner who had taken the order gives it back before pickup.
+ * The order itself is unchanged: same date, same address. No deadline and no
+ * promise that another cleaner will take it.
+ */
+export function buildCleanerWithdrewEmail(
+  order: OrderForCustomerEmail,
+  options: CustomerEmailOptions
+): CustomerEmail {
+  const pickupDate = formatLongDate(order.scheduled_date);
+
+  const blocks: Block[] = [
+    greeting(order),
+    paragraph(
+      `Renseren som skulle hente tøyet ditt ${pickupDate}, kan dessverre ikke ta oppdraget likevel.`
+    ),
+    paragraph(
+      'Bestillingen din står som før. Oppdraget er sendt til de andre godkjente renserne i området, og du får en e-post så snart en ny renser har tatt det. Du trenger ikke gjøre noe.'
+    ),
+    heading('Henting'),
+    rows([
+      { label: 'Dato', value: pickupDate },
+      { label: 'Adresse', value: `${order.street}, ${order.postal_code} ${order.city}` },
+    ]),
+    paragraph('Hvis ingen renser kan ta oppdraget på denne datoen, tar vi kontakt med deg.'),
+    button('Se bestillingen', orderUrl(order, options)),
+    closing(),
+  ];
+
+  return finishCustomer(
+    `Renseren kan ikke ta oppdraget – bestilling #${order.order_number}`,
+    'Renseren kan ikke ta oppdraget',
     blocks,
     options
   );

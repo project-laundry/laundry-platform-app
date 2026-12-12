@@ -13,7 +13,6 @@ import {
 import {
   EXPERIENCE_LEVEL_OPTIONS,
   MACHINE_CONDITION_OPTIONS,
-  WEEKDAY_OPTIONS,
 } from '@/lib/config/cleaner-options';
 import { bankAccountError, stripNumberFormatting, validateYear } from '@/lib/validation/cleaner';
 import { CLEANER_PAYOUT_TERMS_TEXT } from '@/lib/config/pricing';
@@ -21,7 +20,6 @@ import type {
   Cleaner,
   CleanerExperienceLevel,
   CleanerMachineCondition,
-  WeeklySchedule,
 } from '@/types/database';
 import { updateCleanerSettingsAction } from './actions';
 
@@ -66,7 +64,6 @@ export function CleanerSettingsForm({ cleaner }: { cleaner: Cleaner }) {
   );
   const [hasDryer, setHasDryer] = useState(cleaner.has_dryer);
   const [isAcceptingOrders, setIsAcceptingOrders] = useState(cleaner.is_accepting_orders);
-  const [weeklySchedule, setWeeklySchedule] = useState<WeeklySchedule>(cleaner.weekly_schedule);
 
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [isSaving, setIsSaving] = useState(false);
@@ -82,10 +79,6 @@ export function CleanerSettingsForm({ cleaner }: { cleaner: Cleaner }) {
 
   const handlePostalCode = (raw: string) => {
     setBasePostalCode(raw.replace(/\D/g, '').slice(0, 4));
-  };
-
-  const toggleWeekday = (key: keyof WeeklySchedule) => {
-    setWeeklySchedule((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
   const validate = (): boolean => {
@@ -133,10 +126,6 @@ export function CleanerSettingsForm({ cleaner }: { cleaner: Cleaner }) {
       newErrors.machineCondition = 'Velg tilstand';
     }
 
-    if (!Object.values(weeklySchedule).some(Boolean)) {
-      newErrors.weeklySchedule = 'Velg minst én dag du tar imot henting';
-    }
-
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   };
@@ -162,7 +151,6 @@ export function CleanerSettingsForm({ cleaner }: { cleaner: Cleaner }) {
       machineCondition,
       hasDryer,
       isAcceptingOrders,
-      weeklySchedule,
     });
     setIsSaving(false);
 
@@ -182,7 +170,7 @@ export function CleanerSettingsForm({ cleaner }: { cleaner: Cleaner }) {
             <span>
               <span className="block text-sm font-medium text-dark-gray">Tar imot nye oppdrag</span>
               <span className="mt-0.5 block text-sm text-medium-gray">
-                Slå av ved ferie eller pause — du får ingen nye oppdrag før du slår på igjen.
+                Slå av ved ferie eller pause — du ser ingen ledige oppdrag og får ingen e-poster om nye før du slår på igjen.
               </span>
             </span>
             <input
@@ -196,41 +184,9 @@ export function CleanerSettingsForm({ cleaner }: { cleaner: Cleaner }) {
           {!isAcceptingOrders && (
             <div className="flex items-start gap-2 rounded-2xl bg-amber-50 px-3.5 py-2.5 text-sm text-amber-800">
               <AlertCircle className="mt-0.5 size-4 shrink-0" />
-              <span>Du får ingen nye oppdrag så lenge dette er slått av.</span>
+              <span>Du ser ingen ledige oppdrag så lenge dette er slått av.</span>
             </div>
           )}
-
-          <div>
-            <span className="mb-2 block text-sm font-medium text-dark-gray">
-              Hvilke dager kan du hente?
-            </span>
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-              {WEEKDAY_OPTIONS.map(({ key, label }) => {
-                const checked = weeklySchedule[key];
-                return (
-                  <label
-                    key={key}
-                    className={`flex cursor-pointer items-center gap-2.5 rounded-2xl border px-3.5 py-2.5 transition-all ${
-                      checked
-                        ? 'border-sea-green bg-sea-green/8'
-                        : 'border-cream-dark bg-white hover:border-sea-green/50'
-                    }`}
-                  >
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={() => toggleWeekday(key)}
-                      className="size-4 shrink-0 accent-sea-green"
-                    />
-                    <span className="text-sm text-dark-gray">{label}</span>
-                  </label>
-                );
-              })}
-            </div>
-            {errors.weeklySchedule && (
-              <p className="mt-1.5 text-sm text-red-600">{errors.weeklySchedule}</p>
-            )}
-          </div>
         </div>
       </section>
 

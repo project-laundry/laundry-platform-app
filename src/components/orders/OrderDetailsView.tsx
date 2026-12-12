@@ -11,7 +11,6 @@ import type { OrderEvent } from '@/lib/config/order-events';
 import { DamageReportList } from '@/components/orders/DamageReportList';
 import type { DamageReportView } from '@/lib/config/damage-reports';
 import { CancelOrderButton } from '@/components/orders/CancelOrderButton';
-import { RescheduleButton } from '@/components/orders/RescheduleButton';
 import { EditableSpecialInstructions } from '@/components/orders/EditableSpecialInstructions';
 import { EditableOrderSelection } from '@/components/orders/EditableOrderSelection';
 import { EditableAddress } from '@/components/orders/EditableAddress';
@@ -210,13 +209,6 @@ export function OrderDetailsView({
                     </p>
                   </div>
                 </div>
-                {isEditable && (
-                  <RescheduleButton
-                    orderId={order.id}
-                    orderStatus={order.status}
-                    scheduledDate={order.scheduled_date}
-                  />
-                )}
               </div>
 
               {/* Delivery */}
@@ -239,6 +231,18 @@ export function OrderDetailsView({
                 <div className="flex items-center gap-3 py-3">
                   <User className="size-4 shrink-0 text-sea-green" />
                   <p className="font-medium text-dark-gray">{order.cleaner.display_name}</p>
+                </div>
+              )}
+              {order.status === 'pending_assignment' && (
+                <div className="flex items-start gap-3 py-3">
+                  <User className="mt-0.5 size-4 shrink-0 text-sea-green" />
+                  <div>
+                    <p className="font-medium text-dark-gray">Venter på renser</p>
+                    <p className="text-sm text-medium-gray">
+                      Oppdraget er sendt til godkjente rensere i området. Du får en e-post når en
+                      renser har tatt det.
+                    </p>
+                  </div>
                 </div>
               )}
 

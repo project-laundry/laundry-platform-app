@@ -82,9 +82,9 @@ export default function RegistrationSuccessPage() {
                 3
               </span>
               <div>
-                <h3 className="font-medium text-dark-gray">Du får oppdrag</h3>
+                <h3 className="font-medium text-dark-gray">Du velger oppdrag</h3>
                 <p className="mt-1 text-sm text-medium-gray">
-                  Når du er godkjent, blir du koblet til kunder i ditt område og oppdragene dukker opp i dashbordet.
+                  Når du er godkjent, ser du ledige oppdrag i ditt område i dashbordet og tar de som passer deg.
                 </p>
               </div>
             </div>

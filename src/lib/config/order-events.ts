@@ -140,14 +140,17 @@ function statusChangedText(
 ): OrderEventText | null {
   switch (to) {
     case 'pending_assignment':
-      // from = null: the order was created without a cleaner. Otherwise the
-      // cleaner declined — the customer is never told, and the next cleaner
-      // has no use for it.
+      // from = null: a new order — every order starts without a cleaner.
+      // Otherwise the cleaner gave the order back. The next cleaner has no
+      // use for that line.
       if (from === null) {
         if (audience === 'customer') return text('Bestillingen er mottatt');
-        return audience === 'admin' ? text('Opprettet – venter på tildeling') : null;
+        return audience === 'admin' ? text('Opprettet – venter på renser') : null;
       }
-      return audience === 'admin' ? text('Renseren avslo – venter på ny tildeling') : null;
+      if (audience === 'customer') {
+        return text('Renseren kan ikke ta oppdraget – vi venter på en ny renser');
+      }
+      return audience === 'admin' ? text('Renseren ga fra seg oppdraget – venter på ny renser') : null;
     case 'pickup_scheduled':
       if (audience === 'cleaner') return null;
       if (from === null) {

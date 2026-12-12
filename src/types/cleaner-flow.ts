@@ -2,7 +2,6 @@ import type {
   CleanerBusinessType,
   CleanerExperienceLevel,
   CleanerMachineCondition,
-  WeeklySchedule,
 } from './database';
 
 export interface CleanerOnboardingData {
@@ -30,10 +29,9 @@ export interface CleanerOnboardingData {
   machinePhotoUploaded: boolean;
   hasDryer: boolean;
 
-  // Step 4: profile + pickup weekdays (defaults to Mon–Fri in the form)
+  // Step 4: profile
   displayName: string;
   experienceLevel: CleanerExperienceLevel;
-  weeklySchedule: WeeklySchedule;
 
   // Step 5: confirmation
   termsAccepted: boolean;

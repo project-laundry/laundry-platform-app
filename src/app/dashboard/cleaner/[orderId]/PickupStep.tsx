@@ -29,7 +29,7 @@ interface PickupStepProps {
   pickupDue: boolean;
 }
 
-/** Pick up at the customer's door — or decline the order. */
+/** Pick up at the customer's door — or give the order back. */
 export function PickupStep({
   orderId,
   orderNumber,
@@ -62,7 +62,7 @@ export function PickupStep({
       {declining ? (
         <div className={CONFIRM_BLOCK}>
           <p className="text-medium-gray">
-            Vil du avslå ordre #{orderNumber}? Vi gir oppdraget til en annen renser hvis noen er ledig. Hvis ikke, følger NooraCare det opp.
+            Vil du gi fra deg ordre #{orderNumber}? Oppdraget legges ut til de andre renserne i byen, og kunden får beskjed. Du kan ikke ta det tilbake.
           </p>
           <div className="flex gap-3">
             <button
@@ -81,7 +81,7 @@ export function PickupStep({
               disabled={isLoading}
               className={`${DESTRUCTIVE_BUTTON} flex-1`}
             >
-              {isLoading ? 'Avslår...' : 'Ja, avslå'}
+              {isLoading ? 'Gir fra deg...' : 'Ja, gi fra deg'}
             </button>
           </div>
         </div>

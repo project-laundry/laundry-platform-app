@@ -2,10 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   DELIVERY_ESTIMATE_MAX_DAYS_AHEAD,
   MIN_DAYS_NOTICE,
-  RESCHEDULE_CLOSED_TEXT,
   SAME_DAY_CUTOFF,
   canCancelOrderSelf,
-  canReschedulePickupSelf,
   deliveryEstimateError,
   deliveryEstimateRange,
   earliestPickupDate,
@@ -90,23 +88,6 @@ describe('canCancelOrderSelf', () => {
   });
 });
 
-describe('canReschedulePickupSelf', () => {
-  const PICKUP = '2026-11-25';
-
-  it('is open until midnight Norwegian time at the start of the pickup day', () => {
-    expect(canReschedulePickupSelf(PICKUP, new Date('2026-11-20T12:00:00Z'))).toBe(true);
-    // Tuesday 23:59 in Norway.
-    expect(canReschedulePickupSelf(PICKUP, new Date('2026-11-24T22:59:00Z'))).toBe(true);
-  });
-
-  it('is closed on the pickup day and after it', () => {
-    // Wednesday 00:00 in Norway is still Tuesday 23:00 in UTC.
-    expect(canReschedulePickupSelf(PICKUP, new Date('2026-11-24T23:00:00Z'))).toBe(false);
-    expect(canReschedulePickupSelf(PICKUP, new Date('2026-11-25T13:00:00Z'))).toBe(false);
-    expect(canReschedulePickupSelf(PICKUP, new Date('2026-11-27T13:00:00Z'))).toBe(false);
-  });
-});
-
 describe('self-service deadline texts', () => {
   it('names the last day to cancel while cancellation is open', () => {
     expect(selfCancelOpenText('2026-11-25')).toBe('Du kan avbestille selv til og med mandag 23. november.');
@@ -115,12 +96,6 @@ describe('self-service deadline texts', () => {
   it('says when cancellation closed', () => {
     expect(selfCancelClosedText('2026-11-25')).toBe(
       'Du kan ikke lenger avbestille selv. Fristen var midnatt natt til tirsdag 24. november, dagen før hentedagen.'
-    );
-  });
-
-  it('says that the pickup date can no longer be moved', () => {
-    expect(RESCHEDULE_CLOSED_TEXT).toBe(
-      'Du kan ikke lenger endre hentedatoen selv. Det er mulig til og med dagen før hentedagen.'
     );
   });
 });

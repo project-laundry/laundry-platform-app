@@ -7,67 +7,14 @@ vi.mock('@/lib/database/equipment-checks', () => ({ getLatestEquipmentChecks: vi
 import { createAdminClient } from '@/lib/supabase/admin';
 import { getLatestEquipmentChecks } from '@/lib/database/equipment-checks';
 import {
+  canCleanerTakeNewOrders,
   getAvailableCleanersForCity,
   rejectCleaner,
-  selectCleanerWithLeastWorkload,
   setCleanerVerificationStatus,
 } from './cleaners';
 import type { Cleaner } from '@/types/database';
 
 const m = (fn: unknown) => fn as Mock;
-
-const cleaner = (id: string) => ({ id, display_name: id }) as unknown as Cleaner;
-
-describe('selectCleanerWithLeastWorkload', () => {
-  const statusIn = vi.fn();
-  const cleanerIn = vi.fn(() => ({ in: statusIn }));
-  const select = vi.fn(() => ({ in: cleanerIn }));
-
-  beforeEach(() => {
-    vi.clearAllMocks();
-    m(createAdminClient).mockReturnValue({ from: vi.fn(() => ({ select })) });
-  });
-
-  it('returns the only candidate without querying', async () => {
-    const result = await selectCleanerWithLeastWorkload([cleaner('a')]);
-
-    expect(result.id).toBe('a');
-    expect(createAdminClient).not.toHaveBeenCalled();
-  });
-
-  it('counts non-terminal orders on the real cleaner_id column', async () => {
-    statusIn.mockResolvedValue({
-      data: [{ cleaner_id: 'a' }, { cleaner_id: 'a' }, { cleaner_id: 'b' }],
-      error: null,
-    });
-
-    const result = await selectCleanerWithLeastWorkload([cleaner('a'), cleaner('b')]);
-
-    expect(select).toHaveBeenCalledWith('cleaner_id');
-    expect(cleanerIn).toHaveBeenCalledWith('cleaner_id', ['a', 'b']);
-    expect(statusIn).toHaveBeenCalledWith('status', [
-      'pickup_scheduled',
-      'picked_up',
-      'awaiting_price_approval',
-      'price_declined',
-      'ready_to_wash',
-      'in_cleaning',
-      'in_drying',
-      'in_ironing',
-      'ready_for_delivery',
-      'out_for_delivery',
-    ]);
-    expect(result.id).toBe('b');
-  });
-
-  it('falls back to one of the candidates when the query errors', async () => {
-    statusIn.mockResolvedValue({ data: null, error: { message: 'boom' } });
-
-    const result = await selectCleanerWithLeastWorkload([cleaner('a'), cleaner('b')]);
-
-    expect(['a', 'b']).toContain(result.id);
-  });
-});
 
 describe('setCleanerVerificationStatus / rejectCleaner', () => {
   const single = vi.fn();
@@ -156,5 +103,46 @@ describe('getAvailableCleanersForCity — equipment check gate', () => {
     m(getLatestEquipmentChecks).mockResolvedValue(null);
 
     expect(await getAvailableCleanersForCity('Bergen')).toEqual([]);
+  });
+});
+
+describe('canCleanerTakeNewOrders', () => {
+  const fresh = () => ({
+    submitted_at: new Date().toISOString(),
+    rejected_at: null,
+    rejection_reason: null,
+  });
+  const cleanerRow = (overrides: Partial<Cleaner> = {}) =>
+    ({
+      id: 'a',
+      verification_status: 'approved',
+      is_accepting_orders: true,
+      approved_at: null,
+      machine_photo_path: null,
+      ...overrides,
+    }) as unknown as Cleaner;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('is true for an approved cleaner who accepts orders and has a valid check', async () => {
+    m(getLatestEquipmentChecks).mockResolvedValue(new Map([['a', fresh()]]));
+
+    expect(await canCleanerTakeNewOrders(cleanerRow())).toBe(true);
+  });
+
+  it('is false without a valid equipment check, and when the checks cannot be read', async () => {
+    m(getLatestEquipmentChecks).mockResolvedValue(new Map());
+    expect(await canCleanerTakeNewOrders(cleanerRow())).toBe(false);
+
+    m(getLatestEquipmentChecks).mockResolvedValue(null);
+    expect(await canCleanerTakeNewOrders(cleanerRow())).toBe(false);
+  });
+
+  it('is false for a paused or unapproved cleaner without reading the checks', async () => {
+    expect(await canCleanerTakeNewOrders(cleanerRow({ is_accepting_orders: false }))).toBe(false);
+    expect(await canCleanerTakeNewOrders(cleanerRow({ verification_status: 'suspended' }))).toBe(false);
+    expect(getLatestEquipmentChecks).not.toHaveBeenCalled();
   });
 });

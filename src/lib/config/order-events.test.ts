@@ -38,16 +38,18 @@ describe('describeOrderEvent — status_changed', () => {
     const created = event('status_changed', { from: null, to: 'pending_assignment' });
 
     expect(describeOrderEvent(created, 'customer')).toEqual({ label: 'Bestillingen er mottatt', detail: null });
-    expect(describeOrderEvent(created, 'admin')).toEqual({ label: 'Opprettet – venter på tildeling', detail: null });
+    expect(describeOrderEvent(created, 'admin')).toEqual({ label: 'Opprettet – venter på renser', detail: null });
     expect(describeOrderEvent(created, 'cleaner')).toBeNull();
   });
 
-  it('shows a cleaner decline to the admin only', () => {
-    const declined = event('status_changed', { from: 'pickup_scheduled', to: 'pending_assignment' });
+  it('tells the customer and the admin that the cleaner gave the order back, and the cleaner nothing', () => {
+    const givenBack = event('status_changed', { from: 'pickup_scheduled', to: 'pending_assignment' });
 
-    expect(describeOrderEvent(declined, 'admin')?.label).toBe('Renseren avslo – venter på ny tildeling');
-    expect(describeOrderEvent(declined, 'customer')).toBeNull();
-    expect(describeOrderEvent(declined, 'cleaner')).toBeNull();
+    expect(describeOrderEvent(givenBack, 'admin')?.label).toBe('Renseren ga fra seg oppdraget – venter på ny renser');
+    expect(describeOrderEvent(givenBack, 'customer')?.label).toBe(
+      'Renseren kan ikke ta oppdraget – vi venter på en ny renser'
+    );
+    expect(describeOrderEvent(givenBack, 'cleaner')).toBeNull();
   });
 
   it('tells an order created with a cleaner apart from a later assignment', () => {

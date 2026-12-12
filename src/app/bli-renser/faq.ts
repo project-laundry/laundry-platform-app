@@ -18,9 +18,13 @@ export const CLEANER_FAQ = {
     q: 'Hva trenger jeg?',
     a: `En egen vaskemaskin hjemme, en adresse i ${serviceAreaText('eller')} og mulighet til å hente og levere tøy hos kunder i byen din. Når du registrerer deg, tar du et bilde av vaskemaskinen.`,
   },
+  missions: {
+    q: 'Hvordan får jeg oppdrag?',
+    a: 'Du velger dem selv. Når en kunde bestiller, dukker oppdraget opp under «Ledige oppdrag» i dashbordet ditt, og du får en e-post. Du ser hentedato, adresse og hva kunden sender, og tar de oppdragene som passer deg. Den første renseren som tar et oppdrag, får det. Må du likevel gi fra deg et oppdrag, gjør du det på oppdragssiden før henting.',
+  },
   equipmentCheck: {
     q: 'Hva er utstyrskontrollen?',
-    a: `Hver ${EQUIPMENT_CHECK_INTERVAL_DAYS}. dag rengjør du vaskemaskinen etter en kort liste (blant annet avløpsfilter, såpeskuff og gummilist), krysser av i dashbordet ditt og tar tre bilder. Har du tørketrommel, tar du også med lofilteret. Du får en e-post før kontrollen går ut. Uten gyldig kontroll får du ingen nye oppdrag.`,
+    a: `Hver ${EQUIPMENT_CHECK_INTERVAL_DAYS}. dag rengjør du vaskemaskinen etter en kort liste (blant annet avløpsfilter, såpeskuff og gummilist), krysser av i dashbordet ditt og tar tre bilder. Har du tørketrommel, tar du også med lofilteret. Du får en e-post før kontrollen går ut. Uten gyldig kontroll kan du ikke ta nye oppdrag.`,
   },
   driving: {
     q: 'Må jeg hente eller levere tøy?',

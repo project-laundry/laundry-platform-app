@@ -6,6 +6,7 @@ import {
   computeDiscountOre,
   applyPromoDiscount,
   estimateAfterPromo,
+  estimatedCleanerPayoutOre,
   estimatedGarments,
   withoutUnofferedIroning,
   IRONING_OFFERED,
@@ -385,5 +386,16 @@ describe('isPriceAboveEstimate', () => {
     expect(isPriceAboveEstimate(101930, null)).toBe(false);
     expect(isPriceAboveEstimate(101930, undefined)).toBe(false);
     expect(isPriceAboveEstimate(101930, Number.NaN)).toBe(false);
+  });
+});
+
+describe('estimatedCleanerPayoutOre', () => {
+  it("is the cleaner's 70 % share of the customer's estimate", () => {
+    expect(estimatedCleanerPayoutOre(101930)).toBe(71351);
+  });
+
+  it('never goes below the share of the 500 kr order minimum', () => {
+    expect(estimatedCleanerPayoutOre(30000)).toBe(35000);
+    expect(estimatedCleanerPayoutOre(0)).toBe(35000);
   });
 });

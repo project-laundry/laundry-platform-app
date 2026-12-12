@@ -228,10 +228,13 @@ export default function PersonvernPage() {
                   <span className="font-medium">
                     Rensere tilknyttet plattformen
                   </span>{" "}
-                  – får tilgang til navn, telefonnummer, henteadresse,
-                  henteinstruksjoner og vaskeinstruksjoner for det konkrete
-                  oppdraget de utfører for deg, slik at de kan hente og
-                  levere tøyet. Renserne er
+                  – godkjente rensere i byen din ser henteadresse, hentedato
+                  og hva du har oppgitt at du sender for en bestilling som
+                  ennå ikke har fått renser, slik at de kan velge om de tar
+                  oppdraget. Renseren som tar oppdraget, får i tillegg
+                  tilgang til navn, telefonnummer, henteinstruksjoner og
+                  vaskeinstruksjoner, slik at tøyet kan hentes og leveres.
+                  Renserne er
                   selvstendige tjenesteytere og opptrer som databehandler
                   for NooraCare i den utstrekning de behandler dine
                   opplysninger på vegne av oss.

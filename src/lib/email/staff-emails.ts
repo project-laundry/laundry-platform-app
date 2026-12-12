@@ -1,4 +1,4 @@
-// Staff e-mail builders — pure (no I/O), unit tested. «Nytt oppdrag» to the
+// Staff e-mail builders — pure (no I/O), unit tested. «Ledig oppdrag» and «Nytt oppdrag» to the
 // cleaner, the equipment check reminders and the rejected-check e-mail use the same block list and HTML wrapper as the customer e-mails
 // (lib/email/customer-emails.ts); the admin alerts are plain text like
 // the daily digest. Sending lives in lib/services/staff-emails.ts.
@@ -16,6 +16,7 @@ import {
   equipmentCheckPhotos,
   equipmentCheckTasks,
 } from '@/lib/config/equipment-check';
+import { UNMATCHED_REASON_TEXT, type UnmatchedReason } from '@/lib/config/order-pool';
 import {
   baseUrl,
   button,
@@ -38,8 +39,8 @@ export interface StaffTextEmail {
 }
 
 /**
- * «Nytt oppdrag» — sent to the cleaner whenever an order becomes theirs
- * (first order, admin assignment, automatic re-assignment after a decline).
+ * «Nytt oppdrag» — sent to the cleaner an ADMIN assigned the order to. A
+ * cleaner who takes an order themselves gets no e-mail.
  */
 export function buildCleanerNewOrderEmail(
   order: OrderForStaffEmail,
@@ -70,7 +71,7 @@ export function buildCleanerNewOrderEmail(
   }
 
   blocks.push(
-    paragraph('Kan du ikke ta oppdraget? Avslå det på oppdragssiden så snart som mulig.'),
+    paragraph('Kan du ikke ta oppdraget? Gi det fra deg på oppdragssiden så snart som mulig, så går det til en annen renser.'),
     button('Åpne oppdraget', `${baseUrl(options)}/dashboard/cleaner/${order.id}`),
     closing()
   );
@@ -84,8 +85,52 @@ export function buildCleanerNewOrderEmail(
 }
 
 /**
+ * «Ledig oppdrag» — sent to every cleaner in the city who can take the order
+ * (a new order, or one another cleaner gave back). Carries where, when and
+ * what the customer says they send. NO door instructions, no customer name,
+ * phone or e-mail: the order is nobody's yet.
+ */
+export function buildCleanerNewMissionEmail(
+  order: OrderForStaffEmail,
+  details: { cleanerFullName: string },
+  options: CustomerEmailOptions
+): CustomerEmail {
+  const pickupDate = formatLongDate(order.scheduled_date);
+  const firstName = details.cleanerFullName.trim().split(/\s+/)[0];
+
+  const blocks: Block[] = [
+    paragraph(firstName ? `Hei ${firstName}!` : 'Hei!'),
+    paragraph(`Det har kommet et nytt oppdrag i ${order.city}: ordre #${order.order_number}.`),
+    paragraph('Den første renseren som tar oppdraget, får det.'),
+    heading('Henting'),
+    rows([
+      { label: 'Dato', value: pickupDate },
+      { label: 'Tid', value: `kl. ${PICKUP_TIME_RANGE.start}–${PICKUP_TIME_RANGE.end}` },
+      { label: 'Adresse', value: `${order.street}, ${order.postal_code} ${order.city}` },
+    ]),
+  ];
+
+  const items = order.customer_estimate ? estimateRows(order.customer_estimate) : [];
+  if (items.length > 0) {
+    blocks.push(heading('Kunden har oppgitt'), rows(items));
+  }
+
+  blocks.push(
+    button('Se ledige oppdrag', `${baseUrl(options)}/dashboard/cleaner#ledige-oppdrag`),
+    closing()
+  );
+
+  return finish(
+    `Ledig oppdrag – henting ${pickupDate} (ordre #${order.order_number})`,
+    'Ledig oppdrag',
+    blocks,
+    options
+  );
+}
+
+/**
  * «Ny hentedato» — sent to the cleaner who keeps an order whose pickup date
- * was moved (by the customer on the reschedule page or by an admin). The
+ * was moved by an admin (customers cannot move it). The
  * order passed in already carries the new date.
  */
 export function buildCleanerPickupRescheduledEmail(
@@ -114,7 +159,7 @@ export function buildCleanerPickupRescheduledEmail(
   }
 
   blocks.push(
-    paragraph('Passer ikke den nye datoen? Avslå oppdraget på oppdragssiden så snart som mulig.'),
+    paragraph('Passer ikke den nye datoen? Gi fra deg oppdraget på oppdragssiden så snart som mulig.'),
     button('Åpne oppdraget', `${baseUrl(options)}/dashboard/cleaner/${order.id}`),
     closing()
   );
@@ -122,37 +167,6 @@ export function buildCleanerPickupRescheduledEmail(
   return finish(
     `Ny hentedato – ${newDate} (ordre #${order.order_number})`,
     'Ny hentedato',
-    blocks,
-    options
-  );
-}
-
-/**
- * «Oppdraget er flyttet» — sent to the cleaner who LOSES an order because the
- * pickup was moved to a weekday they do not work. Carries no address and no
- * customer details: the order is no longer theirs.
- */
-export function buildCleanerOrderMovedEmail(
-  details: { orderNumber: string; previousPickupDate: string; cleanerFullName: string },
-  options: CustomerEmailOptions
-): CustomerEmail {
-  const firstName = details.cleanerFullName.trim().split(/\s+/)[0];
-
-  const blocks: Block[] = [
-    paragraph(firstName ? `Hei ${firstName}!` : 'Hei!'),
-    paragraph(
-      `Hentedatoen for ordre #${details.orderNumber} er endret til en dag som ikke er en av hentedagene dine. Oppdraget er derfor ikke lenger ditt.`
-    ),
-    paragraph(
-      `Du skal ikke hente tøyet ${formatLongDate(details.previousPickupDate)}, og du trenger ikke gjøre noe.`
-    ),
-    button('Åpne oversikten', `${baseUrl(options)}/dashboard/cleaner`),
-    closing(),
-  ];
-
-  return finish(
-    `Ordre #${details.orderNumber} er ikke lenger ditt oppdrag`,
-    'Oppdraget er flyttet',
     blocks,
     options
   );
@@ -353,8 +367,9 @@ export function buildAdminNewOrderEmail(
 }
 
 /**
- * «Ordre venter på tildeling» — sent to every admin when a cleaner declined
- * and the order could not be handed to another cleaner automatically.
+ * «Ordre venter på renser» — sent to every admin when a cleaner gave an
+ * order back. The order is listed under «Ledige oppdrag» again; the admin
+ * can also assign a cleaner by hand.
  */
 export function buildAdminOrderUnassignedEmail(
   order: OrderForStaffEmail,
@@ -366,17 +381,56 @@ export function buildAdminOrderUnassignedEmail(
   const declineCount = (order.declined_by_cleaner_ids ?? []).length;
 
   return {
-    subject: `Ordre #${order.order_number} venter på tildeling – ${order.city}, henting ${pickupDate}`,
+    subject: `Ordre #${order.order_number} venter på renser – ${order.city}, henting ${pickupDate}`,
     text: [
-      `Ordre #${order.order_number} venter på tildeling`,
+      `Ordre #${order.order_number} venter på renser`,
       '',
-      `${declinedBy} avslo oppdraget, og ingen annen renser ble tildelt automatisk. Tildel en renser manuelt.`,
+      `${declinedBy} ga fra seg oppdraget. Det ligger under «Ledige oppdrag» for de andre renserne i byen, og kunden har fått beskjed. Tar ingen det, kan du tildele en renser manuelt.`,
       '',
       `By: ${order.city}`,
       `Henting: ${pickupDate}`,
-      `Antall rensere som har avslått: ${declineCount}`,
+      `Antall rensere som har gitt fra seg oppdraget: ${declineCount}`,
       '',
       `${baseUrl(options)}/admin/orders/${order.id}`,
+      '',
+    ].join('\n'),
+  };
+}
+
+/** One line of «Oppdrag uten renser». */
+export interface UnmatchedOrderLine {
+  id: string;
+  order_number: string;
+  city: string;
+  scheduled_date: string;
+  reason: UnmatchedReason;
+}
+
+/**
+ * «Oppdrag uten renser» — the daily e-mail to every admin listing the orders
+ * no cleaner has taken (lib/config/order-pool.ts decides which). Plain text.
+ */
+export function buildAdminUnmatchedOrdersEmail(
+  orders: UnmatchedOrderLine[],
+  options: CustomerEmailOptions
+): StaffTextEmail {
+  const title = `${orders.length} oppdrag uten renser`;
+
+  return {
+    subject: title,
+    text: [
+      title,
+      '',
+      'Ingen renser har tatt disse oppdragene. Tildel en renser manuelt på ordresiden, eller ta kontakt med kunden.',
+      '',
+      ...orders.map(
+        (order) =>
+          `- #${order.order_number} · ${order.city} · henting ${formatLongDate(order.scheduled_date)} · ${
+            UNMATCHED_REASON_TEXT[order.reason]
+          }\n  ${baseUrl(options)}/admin/orders/${order.id}`
+      ),
+      '',
+      `Alle som venter: ${baseUrl(options)}/admin/orders?status=venter`,
       '',
     ].join('\n'),
   };

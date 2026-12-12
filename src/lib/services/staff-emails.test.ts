@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import type { Mock } from 'vitest';
 
 vi.mock('@/lib/database/orders', () => ({ getOrderForStaffEmail: vi.fn() }));
-vi.mock('@/lib/database/cleaners', () => ({ getCleanerWithUserById: vi.fn() }));
+vi.mock('@/lib/database/cleaners', () => ({ getCleanerWithUserById: vi.fn(), getAvailableCleanersForCity: vi.fn() }));
 vi.mock('@/lib/database/users', () => ({ getUsersByRole: vi.fn() }));
 vi.mock('@/lib/database/equipment-checks', () => ({ getEquipmentCheckById: vi.fn() }));
 vi.mock('@/lib/email/send', () => ({
@@ -17,13 +17,13 @@ vi.mock('@/lib/email/staff-emails', () => ({
   buildAdminNewOrderEmail: vi.fn(() => ({ subject: 'Ny ordre', text: 'tekst' })),
   buildAdminOrderUnassignedEmail: vi.fn(() => ({ subject: 'Venter', text: 'tekst' })),
   buildCleanerPickupRescheduledEmail: vi.fn(() => ({ subject: 'Ny hentedato', text: 'tekst', html: '<p>html</p>' })),
-  buildCleanerOrderMovedEmail: vi.fn(() => ({ subject: 'Flyttet', text: 'tekst', html: '<p>html</p>' })),
+  buildCleanerNewMissionEmail: vi.fn(() => ({ subject: 'Ledig oppdrag', text: 'tekst', html: '<p>html</p>' })),
   buildCleanerPriceApprovedEmail: vi.fn(() => ({ subject: 'Godkjent', text: 'tekst', html: '<p>html</p>' })),
   buildCleanerPriceDeclinedEmail: vi.fn(() => ({ subject: 'Avslått', text: 'tekst', html: '<p>html</p>' })),
 }));
 
 import { getOrderForStaffEmail } from '@/lib/database/orders';
-import { getCleanerWithUserById } from '@/lib/database/cleaners';
+import { getAvailableCleanersForCity, getCleanerWithUserById } from '@/lib/database/cleaners';
 import { getUsersByRole } from '@/lib/database/users';
 import { getEquipmentCheckById } from '@/lib/database/equipment-checks';
 import { sendEmail } from '@/lib/email/send';
@@ -31,8 +31,8 @@ import {
   buildAdminNewCleanerEmail,
   buildAdminNewOrderEmail,
   buildAdminOrderUnassignedEmail,
+  buildCleanerNewMissionEmail,
   buildCleanerNewOrderEmail,
-  buildCleanerOrderMovedEmail,
   buildCleanerPickupRescheduledEmail,
   buildCleanerPriceApprovedEmail,
   buildCleanerPriceDeclinedEmail,
@@ -44,6 +44,7 @@ import {
   sendCleanerEquipmentCheckRejectedEmail,
   sendCleanerEquipmentCheckReminderEmail,
   sendCleanerNewOrderEmail,
+  sendCleanersNewMissionEmail,
   sendCleanerPickupRescheduledEmails,
   sendCleanerPriceApprovedEmail,
   sendCleanerPriceDeclinedEmail,
@@ -161,6 +162,77 @@ describe('sendCleanerNewOrderEmail', () => {
     m(sendEmail).mockResolvedValue({ ok: false, error: 'Resend responded 500' });
 
     await expect(sendCleanerNewOrderEmail('ord-1')).resolves.toBeUndefined();
+  });
+});
+
+describe('sendCleanersNewMissionEmail', () => {
+  // Far-future pickup so the "past pickup date" rule never depends on today.
+  const WAITING = { ...PENDING_ORDER, city: 'Bergen', scheduled_date: '2099-01-05' };
+  const cleanerRow = (id: string, email: string, fullName: string) => ({
+    id,
+    user: { email, full_name: fullName },
+  });
+
+  beforeEach(() => {
+    m(getOrderForStaffEmail).mockResolvedValue(WAITING);
+    m(getAvailableCleanersForCity).mockResolvedValue([
+      cleanerRow('cl-1', 'ola@nooracare.no', 'Ola Hansen'),
+      cleanerRow('cl-3', 'per@nooracare.no', 'Per Olsen'),
+      cleanerRow('cl-4', 'eva@nooracare.no', 'Eva Lie'),
+    ]);
+  });
+
+  it('e-mails every cleaner in the city except those who gave the order back, one key each', async () => {
+    await sendCleanersNewMissionEmail('ord-1');
+
+    expect(getAvailableCleanersForCity).toHaveBeenCalledWith('Bergen');
+    expect(sendEmail).toHaveBeenCalledTimes(2);
+    expect(buildCleanerNewMissionEmail).toHaveBeenCalledWith(
+      WAITING,
+      { cleanerFullName: 'Per Olsen' },
+      { appUrl: 'https://nooracare.no' }
+    );
+    expect(sendEmail).toHaveBeenNthCalledWith(1, {
+      from: 'NooraCare <no-reply@nooracare.no>',
+      to: ['per@nooracare.no'],
+      replyTo: ['post@nooracare.no'],
+      subject: 'Ledig oppdrag',
+      text: 'tekst',
+      html: '<p>html</p>',
+      idempotencyKey: 'cleaner-new-mission/ord-1/2/cl-3',
+    });
+    expect(sendEmail).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ to: ['eva@nooracare.no'], idempotencyKey: 'cleaner-new-mission/ord-1/2/cl-4' })
+    );
+  });
+
+  it('keeps going when one send is rejected', async () => {
+    m(sendEmail).mockResolvedValueOnce({ ok: false, error: 'Resend responded 500' });
+
+    await sendCleanersNewMissionEmail('ord-1');
+
+    expect(sendEmail).toHaveBeenCalledTimes(2);
+  });
+
+  it('sends nothing when the order has a cleaner, a past pickup date, or is not found', async () => {
+    m(getOrderForStaffEmail).mockResolvedValue(ORDER);
+    await sendCleanersNewMissionEmail('ord-1');
+
+    m(getOrderForStaffEmail).mockResolvedValue({ ...WAITING, scheduled_date: '2000-01-01' });
+    await sendCleanersNewMissionEmail('ord-1');
+
+    m(getOrderForStaffEmail).mockResolvedValue(null);
+    await sendCleanersNewMissionEmail('ord-x');
+
+    expect(getAvailableCleanersForCity).not.toHaveBeenCalled();
+    expect(sendEmail).not.toHaveBeenCalled();
+  });
+
+  it('never throws when loading the cleaners rejects', async () => {
+    m(getAvailableCleanersForCity).mockRejectedValue(new Error('db down'));
+
+    await expect(sendCleanersNewMissionEmail('ord-1')).resolves.toBeUndefined();
   });
 });
 
@@ -315,46 +387,12 @@ describe('sendCleanerPickupRescheduledEmails', () => {
     ]);
   });
 
-  it('tells the previous cleaner the order is gone and sends «Nytt oppdrag» to the new one', async () => {
+  it('sends nothing when another cleaner holds the order now', async () => {
     m(getOrderForStaffEmail).mockResolvedValue(REASSIGNED_ORDER);
 
     await sendCleanerPickupRescheduledEmails('ord-1', BEFORE);
 
-    expect(getCleanerWithUserById).toHaveBeenCalledWith('cl-1');
-    expect(buildCleanerOrderMovedEmail).toHaveBeenCalledWith(
-      { orderNumber: 'ABC123', previousPickupDate: '2026-10-22', cleanerFullName: 'Ola Hansen' },
-      { appUrl: 'https://nooracare.no' }
-    );
-    expect(buildCleanerPickupRescheduledEmail).not.toHaveBeenCalled();
-    expect(sendEmail).toHaveBeenCalledTimes(2);
-    expect(sendEmail).toHaveBeenNthCalledWith(1, {
-      from: 'NooraCare <no-reply@nooracare.no>',
-      to: ['ola@example.com'],
-      replyTo: ['post@nooracare.no'],
-      subject: 'Flyttet',
-      text: 'tekst',
-      html: '<p>html</p>',
-      idempotencyKey: 'cleaner-order-moved/ord-1/cl-1/2026-10-20T10:00:00+00:00',
-    });
-    expect(sendEmail).toHaveBeenNthCalledWith(
-      2,
-      expect.objectContaining({
-        to: ['per@example.com'],
-        subject: 'Nytt oppdrag',
-        idempotencyKey: 'cleaner-new-order/ord-1/cl-2/2026-10-21T08:00:00.000Z',
-      })
-    );
-  });
-
-  it('still sends «Nytt oppdrag» to the new cleaner when the previous cleaner cannot be loaded', async () => {
-    m(getOrderForStaffEmail).mockResolvedValue(REASSIGNED_ORDER);
-    m(getCleanerWithUserById).mockResolvedValue(null);
-
-    await sendCleanerPickupRescheduledEmails('ord-1', BEFORE);
-
-    expect(buildCleanerOrderMovedEmail).not.toHaveBeenCalled();
-    expect(sendEmail).toHaveBeenCalledTimes(1);
-    expect(sendEmail).toHaveBeenCalledWith(expect.objectContaining({ to: ['per@example.com'] }));
+    expect(sendEmail).not.toHaveBeenCalled();
   });
 
   it('sends nothing when no cleaner held the order before the change', async () => {

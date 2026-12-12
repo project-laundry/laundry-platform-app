@@ -1,5 +1,6 @@
-// Staff e-mail sending — «Nytt oppdrag» to the assigned cleaner and the
-// admin alerts («Ny ordre», «Ordre venter på tildeling», «Ny renser venter på
+// Staff e-mail sending — «Ledig oppdrag» to the cleaners in the city, «Nytt
+// oppdrag» to a cleaner an admin assigned, and the admin alerts («Ny ordre»,
+// «Ordre venter på renser», «Ny renser venter på
 // godkjenning»). Loads the order or the cleaner, builds the e-mail
 // (lib/email/staff-emails.ts) and sends it through Resend (lib/email/send.ts).
 //
@@ -11,8 +12,9 @@
 // runs behind the verified webhook and the role-guarded callers.
 
 import { COMPANY } from '@/lib/config/company';
-import { getCleanerWithUserById } from '@/lib/database/cleaners';
+import { getAvailableCleanersForCity, getCleanerWithUserById } from '@/lib/database/cleaners';
 import { getOrderForStaffEmail } from '@/lib/database/orders';
+import { todayInOslo } from '@/lib/utils/date';
 import {
   getEquipmentCheckById,
   type EquipmentReminderCleaner,
@@ -26,7 +28,7 @@ import {
   buildCleanerEquipmentCheckRejectedEmail,
   buildCleanerEquipmentCheckReminderEmail,
   buildCleanerNewOrderEmail,
-  buildCleanerOrderMovedEmail,
+  buildCleanerNewMissionEmail,
   buildCleanerPickupRescheduledEmail,
   buildCleanerPriceApprovedEmail,
   buildCleanerPriceDeclinedEmail,
@@ -57,10 +59,10 @@ async function deliverToAdmins(email: StaffTextEmail, idempotencyKey: string): P
 
 /**
  * «Nytt oppdrag» to the cleaner who holds the order right now. Called after
- * the first order is created (Vipps webhook), after an admin assignment or
- * re-assignment (assignCleanerAction) and after an automatic re-assignment
- * (declineCleanerOrder). The order is re-read here, so the mail always goes
- * to the current cleaner. An order without a cleaner is skipped silently.
+ * an ADMIN assignment or re-assignment (assignCleanerAction) only — a cleaner
+ * who takes an order from «Ledige oppdrag» gets no e-mail. The order is
+ * re-read here, so the mail always goes to the current cleaner. An order
+ * without a cleaner is skipped silently.
  *
  * Idempotency key: order id + cleaner id + assigned_at. assigned_at is
  * re-stamped on every assignment, so A → B → A within Resend's 24 h window
@@ -133,21 +135,80 @@ async function deliverToCleaner(
 }
 
 /**
- * Tells the cleaner side that a pickup date was moved. Called after the write
- * by updateOrderPickupDateAction (customer) and updateOrderDetailsAction
- * (admin). `before` is the order row as the action read it BEFORE the write:
- * the old date, the cleaner who held the order, and the updated_at that
- * identifies the changed row version (bumped by a trigger on every update).
- * The order is re-read here.
+ * «Ledig oppdrag» to every cleaner who can take the order: approved,
+ * accepting orders, valid equipment check, in the order's city
+ * (getAvailableCleanersForCity), minus the cleaners who gave this order back.
+ * Called after a first order is created (Vipps webhook) and after a cleaner
+ * gave an order back (declineCleanerOrder). One e-mail per cleaner, one at a
+ * time: one failing send never stops the rest.
+ *
+ * Skipped when the order no longer waits for a cleaner or its pickup date is
+ * past (an admin has to set a new date first).
+ *
+ * Idempotency key: order id + number of give-backs + cleaner id. A repeated
+ * call for the same round is a no-op; after a give-back the remaining
+ * cleaners are told again.
+ */
+export async function sendCleanersNewMissionEmail(orderId: string): Promise<void> {
+  try {
+    const url = appUrl();
+    if (!url) return;
+
+    const order = await getOrderForStaffEmail(orderId);
+    if (!order) {
+      console.error(`[Staff e-mail] Order ${orderId} not found — «Ledig oppdrag» skipped`);
+      return;
+    }
+    if (order.status !== 'pending_assignment') {
+      console.log(
+        `[Staff e-mail] Order ${orderId} is ${order.status}, not pending_assignment — «Ledig oppdrag» skipped`
+      );
+      return;
+    }
+    if (order.scheduled_date < todayInOslo()) {
+      console.error(
+        `[Staff e-mail] Order ${orderId} has a past pickup date (${order.scheduled_date}) — «Ledig oppdrag» skipped`
+      );
+      return;
+    }
+
+    const givenBackBy = order.declined_by_cleaner_ids ?? [];
+    const cleaners = (await getAvailableCleanersForCity(order.city)).filter(
+      (cleaner) => !givenBackBy.includes(cleaner.id)
+    );
+    if (cleaners.length === 0) {
+      console.error(`[Staff e-mail] No cleaner in ${order.city} can take order ${orderId} — «Ledig oppdrag» not sent`);
+      return;
+    }
+
+    const round = givenBackBy.length;
+    for (const cleaner of cleaners) {
+      await deliverToCleaner(
+        cleaner.user.email,
+        buildCleanerNewMissionEmail(order, { cleanerFullName: cleaner.user.full_name }, { appUrl: url }),
+        `cleaner-new-mission/${order.id}/${round}/${cleaner.id}`
+      );
+    }
+  } catch (error) {
+    console.error(`[Staff e-mail] «Ledig oppdrag» for ${orderId} failed:`, error);
+  }
+}
+
+/**
+ * Tells the cleaner that the pickup date of THEIR order was moved. Called
+ * after the write by updateOrderDetailsAction (admin) — customers cannot move
+ * a pickup date. `before` is the order row as the action
+ * read it BEFORE the write: the old date, the cleaner who held the order, and
+ * the updated_at that identifies the changed row version (bumped by a trigger
+ * on every update). The order is re-read here.
  *
  * - No cleaner held the order, or the date did not change → nothing.
  * - Same cleaner still holds it → «Ny hentedato» to that cleaner (skipped
  *   unless the order is pickup_scheduled).
- * - Another cleaner holds it now (the customer moved the pickup to a weekday
- *   the previous cleaner does not work) → «Oppdraget er flyttet» to the
- *   previous cleaner, then «Nytt oppdrag» to the new one.
+ * - Another cleaner holds it now (an admin re-assigned it in between) →
+ *   nothing: that cleaner got «Nytt oppdrag» with the date the order has.
  *
- * Idempotency keys end in before.updated_at, like the customer's
+ * The idempotency key ends in before.updated_at, like the customer's
  * pickup-rescheduled key: every real change has its own key, so A → B → A
  * within Resend's 24 h window is three e-mails, while a repeated call for the
  * same change is one.
@@ -170,50 +231,28 @@ export async function sendCleanerPickupRescheduledEmails(
     if (order.scheduled_date === before.scheduled_date) {
       return; // same date saved again — nothing changed
     }
-
-    if (order.cleaner_id === before.cleaner_id) {
-      if (order.status !== 'pickup_scheduled' || !order.cleaner) {
-        console.error(
-          `[Staff e-mail] Order ${orderId} is ${order.status}, not pickup_scheduled — new-pickup-date e-mail to the cleaner skipped`
-        );
-        return;
-      }
-      await deliverToCleaner(
-        order.cleaner.user.email,
-        buildCleanerPickupRescheduledEmail(
-          order,
-          { previousPickupDate: before.scheduled_date },
-          { appUrl: url }
-        ),
-        `cleaner-pickup-rescheduled/${order.id}/${order.cleaner_id}/${before.updated_at}`
+    if (order.cleaner_id !== before.cleaner_id) {
+      console.log(
+        `[Staff e-mail] Order ${orderId} changed cleaner since the date change — new-pickup-date e-mail skipped`
+      );
+      return;
+    }
+    if (order.status !== 'pickup_scheduled' || !order.cleaner) {
+      console.error(
+        `[Staff e-mail] Order ${orderId} is ${order.status}, not pickup_scheduled — new-pickup-date e-mail to the cleaner skipped`
       );
       return;
     }
 
-    // The order left the previous cleaner.
-    const previousCleaner = await getCleanerWithUserById(before.cleaner_id);
-    if (previousCleaner) {
-      await deliverToCleaner(
-        previousCleaner.user.email,
-        buildCleanerOrderMovedEmail(
-          {
-            orderNumber: order.order_number,
-            previousPickupDate: before.scheduled_date,
-            cleanerFullName: previousCleaner.user.full_name,
-          },
-          { appUrl: url }
-        ),
-        `cleaner-order-moved/${order.id}/${before.cleaner_id}/${before.updated_at}`
-      );
-    } else {
-      console.error(
-        `[Staff e-mail] Cleaner ${before.cleaner_id} not found — order-moved e-mail for ${orderId} skipped`
-      );
-    }
-
-    // «Nytt oppdrag» to whoever holds the order now. Never throws; skips
-    // itself when the order has no cleaner or is not pickup_scheduled.
-    await sendCleanerNewOrderEmail(orderId);
+    await deliverToCleaner(
+      order.cleaner.user.email,
+      buildCleanerPickupRescheduledEmail(
+        order,
+        { previousPickupDate: before.scheduled_date },
+        { appUrl: url }
+      ),
+      `cleaner-pickup-rescheduled/${order.id}/${order.cleaner_id}/${before.updated_at}`
+    );
   } catch (error) {
     console.error(`[Staff e-mail] New-pickup-date e-mails to the cleaner for ${orderId} failed:`, error);
   }
@@ -245,12 +284,11 @@ export async function sendAdminNewOrderEmail(orderId: string): Promise<void> {
 }
 
 /**
- * «Ordre venter på tildeling» to every admin. Called by declineCleanerOrder
- * when a cleaner declined and no other cleaner took the order.
- * `declinedByName` is the display name of the cleaner who declined. Skipped
- * when the order is no longer pending_assignment (someone assigned or
- * cancelled it in the meantime). Keyed on order id + number of declines, so
- * each decline that ends without a cleaner alerts once.
+ * «Ordre venter på renser» to every admin. Called by declineCleanerOrder
+ * after a cleaner gave an order back. `declinedByName` is the display name of
+ * that cleaner. Skipped when the order is no longer pending_assignment
+ * (another cleaner already took it, or it was cancelled). Keyed on order id +
+ * number of give-backs, so each give-back alerts once.
  */
 export async function sendAdminOrderUnassignedEmail(
   orderId: string,

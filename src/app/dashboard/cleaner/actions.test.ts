@@ -6,7 +6,7 @@ vi.mock('@/lib/supabase/server', () => ({
   createClient: vi.fn(async () => ({ auth: { getUser } })),
 }));
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }));
-vi.mock('@/lib/database/cleaners', () => ({ getCleanerByUserId: vi.fn(), findAvailableCleaner: vi.fn() }));
+vi.mock('@/lib/database/cleaners', () => ({ getCleanerByUserId: vi.fn(), canCleanerTakeNewOrders: vi.fn() }));
 vi.mock('@/lib/database/orders', () => ({
   getOrderById: vi.fn(),
   declineOrder: vi.fn(),
@@ -16,7 +16,7 @@ vi.mock('@/lib/database/orders', () => ({
   updateOrderDeliveryDateGuarded: vi.fn(),
 }));
 vi.mock('@/lib/services/staff-emails', () => ({
-  sendCleanerNewOrderEmail: vi.fn(),
+  sendCleanersNewMissionEmail: vi.fn(),
   sendAdminOrderUnassignedEmail: vi.fn(),
 }));
 vi.mock('@/lib/payments/vipps/service', () => ({ createChargeForCompletedOrder: vi.fn() }));
@@ -30,6 +30,8 @@ vi.mock('@/lib/services/wash-flow', () => ({
 vi.mock('@/lib/services/price-approval', () => ({ returnOrderUnwashed: vi.fn() }));
 vi.mock('@/lib/email/admin-mail', () => ({ sendToAdmins: vi.fn() }));
 vi.mock('@/lib/services/customer-emails', () => ({
+  sendCleanerConfirmedEmail: vi.fn(),
+  sendCleanerWithdrewEmail: vi.fn(),
   sendPriceReceiptEmail: vi.fn(),
   sendOrderPickedUpEmail: vi.fn(),
   sendDeliveryDateChangedEmail: vi.fn(),
@@ -47,7 +49,7 @@ vi.mock('@/lib/storage/damage-photos', () => ({
 }));
 vi.mock('@/lib/utils/rate-limit', () => ({ isRateLimited: vi.fn() }));
 
-import { findAvailableCleaner, getCleanerByUserId } from '@/lib/database/cleaners';
+import { canCleanerTakeNewOrders, getCleanerByUserId } from '@/lib/database/cleaners';
 import {
   assignCleanerToPendingOrder,
   declineOrder,
@@ -56,10 +58,10 @@ import {
   updateOrderDeliveryDateGuarded,
   updateOrderStatusGuarded,
 } from '@/lib/database/orders';
-import { sendAdminOrderUnassignedEmail, sendCleanerNewOrderEmail } from '@/lib/services/staff-emails';
+import { sendAdminOrderUnassignedEmail, sendCleanersNewMissionEmail } from '@/lib/services/staff-emails';
 import { completeDeliveredOrder } from '@/lib/services/complete-order';
 import { createChargeForCompletedOrder } from '@/lib/payments/vipps/service';
-import { sendDeliveryDateChangedEmail, sendOrderPickedUpEmail, sendPriceReceiptEmail } from '@/lib/services/customer-emails';
+import { sendCleanerConfirmedEmail, sendCleanerWithdrewEmail, sendDeliveryDateChangedEmail, sendOrderPickedUpEmail, sendPriceReceiptEmail } from '@/lib/services/customer-emails';
 import { addOrderEvent } from '@/lib/database/order-events';
 import { sendToAdmins } from '@/lib/email/admin-mail';
 import { startDrying, startIroning, startWash, submitWashCount } from '@/lib/services/wash-flow';
@@ -72,6 +74,7 @@ import {
 import { removeDamagePhoto, uploadDamagePhoto } from '@/lib/storage/damage-photos';
 import { isRateLimited } from '@/lib/utils/rate-limit';
 import {
+  acceptOrderAction,
   addDamageReportAction,
   declineCleanerOrder,
   deleteDamageReportAction,
@@ -344,7 +347,7 @@ describe('submitWashCountAction', () => {
 
     const result = await submitWashCountAction('ord-1', INPUT);
 
-    expect(result).toEqual({ success: false, error: 'Ordre ikke funnet eller ikke tildelt deg' });
+    expect(result).toEqual({ success: false, error: 'Ordre ikke funnet eller ikke ditt oppdrag' });
     expect(submitWashCount).not.toHaveBeenCalled();
   });
 
@@ -423,7 +426,7 @@ describe('startDryingAction', () => {
 
     const result = await startDryingAction('ord-1');
 
-    expect(result).toEqual({ success: false, error: 'Ordre ikke funnet eller ikke tildelt deg' });
+    expect(result).toEqual({ success: false, error: 'Ordre ikke funnet eller ikke ditt oppdrag' });
     expect(startDrying).not.toHaveBeenCalled();
   });
 
@@ -487,7 +490,7 @@ describe('startIroningAction', () => {
 
     const result = await startIroningAction('ord-1');
 
-    expect(result).toEqual({ success: false, error: 'Ordre ikke funnet eller ikke tildelt deg' });
+    expect(result).toEqual({ success: false, error: 'Ordre ikke funnet eller ikke ditt oppdrag' });
     expect(startIroning).not.toHaveBeenCalled();
   });
 
@@ -548,7 +551,7 @@ describe('returnUnwashedAction', () => {
 
     const result = await returnUnwashedAction('ord-1');
 
-    expect(result).toEqual({ success: false, error: 'Ordre ikke funnet eller ikke tildelt deg' });
+    expect(result).toEqual({ success: false, error: 'Ordre ikke funnet eller ikke ditt oppdrag' });
     expect(returnOrderUnwashed).not.toHaveBeenCalled();
   });
 });
@@ -678,7 +681,7 @@ describe('updateDeliveryDateAction', () => {
 
     const result = await updateDeliveryDateAction('ord-1', '2026-12-12');
 
-    expect(result).toEqual({ success: false, error: 'Ordre ikke funnet eller ikke tildelt deg' });
+    expect(result).toEqual({ success: false, error: 'Ordre ikke funnet eller ikke ditt oppdrag' });
     expect(updateOrderDeliveryDateGuarded).not.toHaveBeenCalled();
   });
 
@@ -692,74 +695,96 @@ describe('updateDeliveryDateAction', () => {
   });
 });
 
-describe('declineCleanerOrder', () => {
-  // Far-future pickup so the "past pickup date" rule never depends on today's date.
-  const DECLINED = {
+describe('acceptOrderAction', () => {
+  // Far-future pickup so the "past pickup date" rule never depends on today.
+  const WAITING = {
     id: 'ord-1',
+    status: 'pending_assignment',
+    cleaner_id: null,
     city: 'Bergen',
     scheduled_date: '2099-01-05',
-    declined_by_cleaner_ids: ['cl-0', 'cl-1'],
+    declined_by_cleaner_ids: null,
   };
 
   beforeEach(() => {
-    m(getCleanerByUserId).mockResolvedValue({ id: 'cl-1', display_name: 'Ola Rens' });
-    m(getOrderById).mockResolvedValue({ id: 'ord-1', status: 'pickup_scheduled' });
-    m(declineOrder).mockResolvedValue(DECLINED);
-    m(findAvailableCleaner).mockResolvedValue({ id: 'cl-2', display_name: 'Per Rens' });
-    m(assignCleanerToPendingOrder).mockResolvedValue({ id: 'ord-1', cleaner_id: 'cl-2' });
+    m(getCleanerByUserId).mockResolvedValue({ id: 'cl-1', display_name: 'Ola Rens', base_city: 'Bergen' });
+    m(canCleanerTakeNewOrders).mockResolvedValue(true);
+    m(getOrderById).mockResolvedValue(WAITING);
+    m(assignCleanerToPendingOrder).mockResolvedValue({ id: 'ord-1', cleaner_id: 'cl-1' });
   });
 
-  it('hands the order to the next cleaner, excluding everyone who declined, and e-mails that cleaner', async () => {
+  it('gives the order to the cleaner with the guarded write and tells the customer', async () => {
+    const result = await acceptOrderAction('ord-1');
+
+    expect(result).toEqual({ success: true });
+    expect(assignCleanerToPendingOrder).toHaveBeenCalledWith('ord-1', 'cl-1');
+    expect(sendCleanerConfirmedEmail).toHaveBeenCalledWith('ord-1', 'Ola Rens');
+  });
+
+  it('tells the cleaner the order is taken when the guarded write matched no row', async () => {
+    m(assignCleanerToPendingOrder).mockResolvedValue(null);
+
+    const result = await acceptOrderAction('ord-1');
+
+    expect(result).toEqual({
+      success: false,
+      error: 'Oppdraget er allerede tatt av en annen renser. Last siden på nytt.',
+    });
+    expect(sendCleanerConfirmedEmail).not.toHaveBeenCalled();
+  });
+
+  it('refuses a cleaner who may not take new orders, before reading the order', async () => {
+    m(canCleanerTakeNewOrders).mockResolvedValue(false);
+
+    const result = await acceptOrderAction('ord-1');
+
+    expect(result.success).toBe(false);
+    expect(getOrderById).not.toHaveBeenCalled();
+    expect(assignCleanerToPendingOrder).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['an order that already has a cleaner', { status: 'pickup_scheduled', cleaner_id: 'cl-9' }],
+    ['an order in another city', { city: 'Oslo' }],
+    ['an order with a past pickup date', { scheduled_date: '2000-01-01' }],
+    ['an order this cleaner gave back', { declined_by_cleaner_ids: ['cl-1'] }],
+  ])('refuses %s without writing', async (_label, overrides) => {
+    m(getOrderById).mockResolvedValue({ ...WAITING, ...overrides });
+
+    const result = await acceptOrderAction('ord-1');
+
+    expect(result.success).toBe(false);
+    expect(assignCleanerToPendingOrder).not.toHaveBeenCalled();
+    expect(sendCleanerConfirmedEmail).not.toHaveBeenCalled();
+  });
+
+  it('refuses an unknown order and a signed-out caller', async () => {
+    m(getOrderById).mockResolvedValue(null);
+    expect(await acceptOrderAction('ord-x')).toEqual({ success: false, error: 'Ordre ikke funnet' });
+
+    getUser.mockResolvedValue({ data: { user: null } });
+    expect(await acceptOrderAction('ord-1')).toEqual({ success: false, error: 'Ikke autentisert' });
+
+    expect(assignCleanerToPendingOrder).not.toHaveBeenCalled();
+  });
+});
+
+describe('declineCleanerOrder', () => {
+  beforeEach(() => {
+    m(getCleanerByUserId).mockResolvedValue({ id: 'cl-1', display_name: 'Ola Rens' });
+    m(getOrderById).mockResolvedValue({ id: 'ord-1', status: 'pickup_scheduled' });
+    m(declineOrder).mockResolvedValue({ id: 'ord-1', declined_by_cleaner_ids: ['cl-1'] });
+  });
+
+  it('gives the order back, then tells the customer, the other cleaners and the admins', async () => {
     const result = await declineCleanerOrder('ord-1');
 
     expect(result).toEqual({ success: true });
     expect(declineOrder).toHaveBeenCalledWith('ord-1', 'cl-1');
-    expect(findAvailableCleaner).toHaveBeenCalledWith('Bergen', new Date('2099-01-05'), ['cl-0', 'cl-1']);
-    expect(assignCleanerToPendingOrder).toHaveBeenCalledWith('ord-1', 'cl-2');
-    expect(sendCleanerNewOrderEmail).toHaveBeenCalledWith('ord-1');
-    expect(sendAdminOrderUnassignedEmail).not.toHaveBeenCalled();
-  });
-
-  it('leaves the order pending and alerts the admins when no other cleaner is available', async () => {
-    m(findAvailableCleaner).mockResolvedValue(null);
-
-    const result = await declineCleanerOrder('ord-1');
-
-    expect(result).toEqual({ success: true });
+    expect(sendCleanerWithdrewEmail).toHaveBeenCalledWith('ord-1');
+    expect(sendCleanersNewMissionEmail).toHaveBeenCalledWith('ord-1');
+    expect(sendAdminOrderUnassignedEmail).toHaveBeenCalledWith('ord-1', 'Ola Rens');
     expect(assignCleanerToPendingOrder).not.toHaveBeenCalled();
-    expect(sendCleanerNewOrderEmail).not.toHaveBeenCalled();
-    expect(sendAdminOrderUnassignedEmail).toHaveBeenCalledWith('ord-1', 'Ola Rens');
-  });
-
-  it('does not look for a cleaner when the pickup date is already past', async () => {
-    m(declineOrder).mockResolvedValue({ ...DECLINED, scheduled_date: '2000-01-01' });
-
-    const result = await declineCleanerOrder('ord-1');
-
-    expect(result).toEqual({ success: true });
-    expect(findAvailableCleaner).not.toHaveBeenCalled();
-    expect(sendAdminOrderUnassignedEmail).toHaveBeenCalledWith('ord-1', 'Ola Rens');
-  });
-
-  it('sends no «Nytt oppdrag» when the guarded re-assignment matched no row', async () => {
-    m(assignCleanerToPendingOrder).mockResolvedValue(null);
-
-    const result = await declineCleanerOrder('ord-1');
-
-    expect(result).toEqual({ success: true });
-    expect(sendCleanerNewOrderEmail).not.toHaveBeenCalled();
-    expect(sendAdminOrderUnassignedEmail).toHaveBeenCalledWith('ord-1', 'Ola Rens');
-  });
-
-  it('still succeeds and alerts the admins when the matching throws', async () => {
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
-    m(findAvailableCleaner).mockRejectedValue(new Error('db down'));
-
-    const result = await declineCleanerOrder('ord-1');
-
-    expect(result).toEqual({ success: true });
-    expect(sendAdminOrderUnassignedEmail).toHaveBeenCalledWith('ord-1', 'Ola Rens');
-    consoleError.mockRestore();
   });
 
   it('rejects an order that is no longer pickup_scheduled', async () => {
@@ -767,18 +792,18 @@ describe('declineCleanerOrder', () => {
 
     const result = await declineCleanerOrder('ord-1');
 
-    expect(result).toEqual({ success: false, error: 'Du kan bare avslå oppdraget før det er startet' });
+    expect(result).toEqual({ success: false, error: 'Du kan bare gi fra deg oppdraget før tøyet er hentet' });
     expect(declineOrder).not.toHaveBeenCalled();
   });
 
-  it('reports a failed decline and sends nothing', async () => {
+  it('reports a failed give-back and sends nothing', async () => {
     m(declineOrder).mockResolvedValue(null);
 
     const result = await declineCleanerOrder('ord-1');
 
-    expect(result).toEqual({ success: false, error: 'Kunne ikke avslå oppdraget' });
-    expect(findAvailableCleaner).not.toHaveBeenCalled();
-    expect(sendCleanerNewOrderEmail).not.toHaveBeenCalled();
+    expect(result).toEqual({ success: false, error: 'Kunne ikke gi fra deg oppdraget — last siden på nytt' });
+    expect(sendCleanerWithdrewEmail).not.toHaveBeenCalled();
+    expect(sendCleanersNewMissionEmail).not.toHaveBeenCalled();
     expect(sendAdminOrderUnassignedEmail).not.toHaveBeenCalled();
   });
 });

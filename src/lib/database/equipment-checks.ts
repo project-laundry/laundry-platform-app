@@ -3,7 +3,7 @@
 // lib/config/equipment-check.ts; this file only reads and writes rows.
 //
 // This file must not import lib/database/cleaners.ts (that file imports this
-// one for the matching gate).
+// one for the gate for taking new orders).
 
 import { createAdminClient } from '@/lib/supabase/admin';
 import { equipmentCheckStatus, equipmentCheckStatusText } from '@/lib/config/equipment-check';

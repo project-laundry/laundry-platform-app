@@ -1,6 +1,6 @@
 // Order timing for NooraCare — how late a pickup can be booked and how long
-// the laundry is away. Change the numbers here; the order flow, the reschedule
-// page, the server-side checks and the sales terms all read from this file.
+// the laundry is away. Change the numbers here; the order flow, the
+// server-side check and the sales terms all read from this file.
 
 import { PICKUP_TIME_RANGE } from '@/lib/config/pickup-times';
 import { addDays, toISODateString, todayInOslo } from '@/lib/utils/date';
@@ -43,8 +43,8 @@ function osloTime(now: Date): string {
 
 /**
  * The first pickup date (YYYY-MM-DD, Norwegian calendar) that can be booked
- * right now. The ONE rule for "how soon": the date chips in the order flow,
- * the reschedule calendar and both server-side checks use it. The last two
+ * right now. The ONE rule for "how soon": the date chips in the order flow
+ * and the checkout's server-side check use it. The last two
  * parameters exist for tests; callers use the configured values.
  */
 export function earliestPickupDate(
@@ -69,10 +69,11 @@ export function pickupNoticeText(
 }
 
 // ─── Customer self-service deadlines ────────────────────────────────────────
-// How long the customer can cancel an order or move its pickup date without
-// contacting us. Both rules are whole days in the Norwegian calendar, so the
-// time of day never matters. The server actions and the order page use the
-// same functions; admins are not bound by them.
+// How long the customer can cancel an order without contacting us. The rule
+// is whole days in the Norwegian calendar, so the time of day never matters.
+// The server action and the order page use the same function; admins are not
+// bound by it. The customer cannot move the pickup date at all — an admin
+// does that.
 
 /** YYYY-MM-DD shifted by whole days. Noon UTC keeps the calendar day stable. */
 function shiftISODate(isoDate: string, days: number): string {
@@ -106,14 +107,6 @@ export function canCancelOrderSelf(scheduledDate: string, now: Date = new Date()
   return todayInOslo(now) <= lastSelfCancelDate(scheduledDate);
 }
 
-/**
- * The ONE rule for "can the customer still move the pickup date themselves":
- * until midnight (Norwegian time) at the start of the pickup day.
- */
-export function canReschedulePickupSelf(scheduledDate: string, now: Date = new Date()): boolean {
-  return todayInOslo(now) < scheduledDate;
-}
-
 /** Shown under the cancel link while cancellation is open. */
 export function selfCancelOpenText(scheduledDate: string): string {
   return `Du kan avbestille selv til og med ${formatDayAndMonth(lastSelfCancelDate(scheduledDate))}.`;
@@ -124,10 +117,6 @@ export function selfCancelClosedText(scheduledDate: string): string {
   const dayBeforePickup = formatDayAndMonth(shiftISODate(scheduledDate, -1));
   return `Du kan ikke lenger avbestille selv. Fristen var midnatt natt til ${dayBeforePickup}, dagen før hentedagen.`;
 }
-
-/** Shown (followed by how to contact us) from the pickup day on. */
-export const RESCHEDULE_CLOSED_TEXT =
-  'Du kan ikke lenger endre hentedatoen selv. Det er mulig til og med dagen før hentedagen.';
 
 // ─── The cleaner's new estimated delivery date ──────────────────────────────
 // From pickup until delivery the cleaner can set a new estimated delivery

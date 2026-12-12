@@ -42,7 +42,7 @@ vi.mock('@/lib/database/orders', () => ({
 vi.mock('@/lib/services/error-alerts', () => ({ reportError: vi.fn() }));
 vi.mock('@/lib/database/promo-codes', () => ({ recordPromoRedemption: vi.fn() }));
 vi.mock('@/lib/services/customer-emails', () => ({ sendOrderConfirmationEmail: vi.fn(), sendPaymentFailedEmail: vi.fn() }));
-vi.mock('@/lib/services/staff-emails', () => ({ sendCleanerNewOrderEmail: vi.fn(), sendAdminNewOrderEmail: vi.fn() }));
+vi.mock('@/lib/services/staff-emails', () => ({ sendCleanersNewMissionEmail: vi.fn(), sendAdminNewOrderEmail: vi.fn() }));
 
 import { validateVippsWebhook } from '@/lib/payments/vipps/webhook-auth';
 import {
@@ -75,7 +75,7 @@ import {
 import { reportError } from '@/lib/services/error-alerts';
 import { recordPromoRedemption } from '@/lib/database/promo-codes';
 import { sendOrderConfirmationEmail, sendPaymentFailedEmail } from '@/lib/services/customer-emails';
-import { sendAdminNewOrderEmail, sendCleanerNewOrderEmail } from '@/lib/services/staff-emails';
+import { sendAdminNewOrderEmail, sendCleanersNewMissionEmail } from '@/lib/services/staff-emails';
 import { POST } from './route';
 
 // Cast helpers
@@ -92,7 +92,6 @@ const ORDER_DEFAULTS = {
   special_instructions: 'Hentes kl 09',
   location_city: 'Oslo',
   default_needs_ironing: true,
-  default_cleaner_id: 'cleaner-1',
   first_pickup_date: '2030-01-04', // future, so the chosen date is used directly
   customer_estimate: {
     bags: 2,
@@ -574,7 +573,7 @@ describe('agreement-activated', () => {
     expect(sendOrderConfirmationEmail).not.toHaveBeenCalled();
   });
 
-  it('tells the cleaner and the admins about a new first order', async () => {
+  it('tells the cleaners in the city and the admins about a new first order', async () => {
     m(getPaymentAgreementByProviderId).mockResolvedValue(PENDING_AGREEMENT);
     m(getSubscriptionByPaymentAgreementId).mockResolvedValue(PENDING_SUBSCRIPTION);
     m(createOrder).mockResolvedValue({ id: 'ord-1', order_number: 'ABC123', scheduled_date: '2030-01-04' });
@@ -582,8 +581,8 @@ describe('agreement-activated', () => {
     const res = await post(agreementPayload({ eventType: 'recurring.agreement-activated.v1' }));
 
     expect(res.status).toBe(200);
-    expect(sendCleanerNewOrderEmail).toHaveBeenCalledTimes(1);
-    expect(sendCleanerNewOrderEmail).toHaveBeenCalledWith('ord-1');
+    expect(sendCleanersNewMissionEmail).toHaveBeenCalledTimes(1);
+    expect(sendCleanersNewMissionEmail).toHaveBeenCalledWith('ord-1');
     expect(sendAdminNewOrderEmail).toHaveBeenCalledTimes(1);
     expect(sendAdminNewOrderEmail).toHaveBeenCalledWith('ord-1');
   });
@@ -596,7 +595,7 @@ describe('agreement-activated', () => {
     const res = await post(agreementPayload({ eventType: 'recurring.agreement-activated.v1' }));
 
     expect(res.status).toBe(200);
-    expect(sendCleanerNewOrderEmail).not.toHaveBeenCalled();
+    expect(sendCleanersNewMissionEmail).not.toHaveBeenCalled();
     expect(sendAdminNewOrderEmail).not.toHaveBeenCalled();
   });
 
@@ -608,7 +607,7 @@ describe('agreement-activated', () => {
     const res = await post(agreementPayload({ eventType: 'recurring.agreement-activated.v1' }));
 
     expect(res.status).toBe(500);
-    expect(sendCleanerNewOrderEmail).not.toHaveBeenCalled();
+    expect(sendCleanersNewMissionEmail).not.toHaveBeenCalled();
     expect(sendAdminNewOrderEmail).not.toHaveBeenCalled();
   });
 

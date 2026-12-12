@@ -210,11 +210,18 @@ export default function SalgsvilkarPage() {
                 vises er et estimat, ikke en fast avtale.
               </p>
               <p className="leading-relaxed text-dark-gray mb-4">
+                Når du har bestilt, sendes oppdraget til godkjente rensere i
+                området, og du får beskjed når en renser har tatt det. Hvis
+                ingen renser kan ta oppdraget på datoen du har valgt, tar vi
+                kontakt med deg for å finne en ny dato. Et oppdrag som ikke
+                blir hentet, belastes du ikke for.
+              </p>
+              <p className="leading-relaxed text-dark-gray mb-4">
                 Du er ansvarlig for å være tilgjengelig på adressen i
                 hentevinduet, eller for å gi tydelige instruksjoner for
                 kontaktløs henting og levering. Hvis henting ikke kan
-                gjennomføres, tar renseren kontakt med deg, og du kan flytte
-                hentedagen i bestillingen din.
+                gjennomføres, tar renseren kontakt med deg. Må hentedagen
+                flyttes, tar du kontakt med oss.
               </p>
               <p className="leading-relaxed text-dark-gray">
                 Når du bestiller, velger du hva renseren skal gjøre hvis du
@@ -227,7 +234,7 @@ export default function SalgsvilkarPage() {
 
             {/* 7. Subscription terms while subscriptions are offered; otherwise the
                 change and cancellation rules for a single order. Must match
-                cancelOrderAction / updateOrderPickupDateAction in app/orders/actions.ts. */}
+                cancelOrderAction in app/orders/actions.ts. */}
             {SUBSCRIPTIONS_OFFERED ? (
             <section className="mb-10">
               <h2 className="mb-4 font-serif text-2xl font-semibold text-dark-gray">
@@ -271,17 +278,17 @@ export default function SalgsvilkarPage() {
                 7. Endring og avbestilling
               </h2>
               <p className="leading-relaxed text-dark-gray mb-4">
-                Frem til tøyet er hentet kan du endre adresse, hentedato, hva
-                du sender og instruksjonene dine i bestillingen på{" "}
+                Frem til tøyet er hentet kan du endre adresse, hva du sender
+                og instruksjonene dine i bestillingen på{" "}
                 <Link
                   href="/dashboard"
                   className="text-nordic-blue underline underline-offset-2 hover:text-nordic-blue-light"
                 >
                   nooracare.no/dashboard
                 </Link>
-                . {pickupNoticeText()} Hentedatoen kan du endre selv til og med
-                dagen før hentedagen. Fra og med hentedagen må du ta kontakt
-                med oss for å endre den.
+                . {pickupNoticeText()} Hentedatoen kan du ikke endre selv
+                etter at du har bestilt. Ta kontakt med oss hvis den må
+                flyttes.
               </p>
               <p className="leading-relaxed text-dark-gray">
                 Du kan avbestille kostnadsfritt samme sted inntil 24 timer før

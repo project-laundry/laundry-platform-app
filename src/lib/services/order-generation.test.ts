@@ -47,7 +47,6 @@ const ORDER_DEFAULTS = {
   delivery_instructions: 'Sett posen i boden',
   location_city: 'Oslo',
   default_needs_ironing: true,
-  default_cleaner_id: 'cleaner-1',
   first_pickup_date: '2026-06-10',
   customer_estimate: {
     bags: 2,
@@ -127,8 +126,8 @@ describe('checkAndGenerateNextOrders — next pickup date by frequency', () => {
     expect(arg.scheduled_date).toBe(toISODateString(expectedDate));
     expect(arg.subscription_id).toBe(SUB_ID);
     expect(arg.total_cost_ore).toBeNull();
-    // cleaner default present -> pre-scheduled
-    expect(arg.status).toBe('pickup_scheduled');
+    // every generated order starts without a cleaner
+    expect(arg.status).toBe('pending_assignment');
     // coordinates from order_defaults must propagate onto the generated order
     expect(arg.latitude).toBe(ORDER_DEFAULTS.initial_address.latitude);
     expect(arg.longitude).toBe(ORDER_DEFAULTS.initial_address.longitude);
@@ -194,8 +193,8 @@ describe('buildOrderData — shared order_defaults -> order mapping', () => {
       customer_id: 'cust-1',
       subscription_id: SUB_ID,
       payment_agreement_id: 'pa-1',
-      cleaner_id: 'cleaner-1',
-      status: 'pickup_scheduled',
+      cleaner_id: null,
+      status: 'pending_assignment',
       street: 'Storgata 1',
       postal_code: '0150',
       city: 'Oslo',
@@ -266,11 +265,8 @@ describe('buildOrderData — shared order_defaults -> order mapping', () => {
     expect(data.delivery_instructions).toBeNull();
   });
 
-  it('marks the order pending_assignment when no default cleaner is set', () => {
-    const data = buildOrderData(
-      { ...ORDER_DEFAULTS, default_cleaner_id: null },
-      { customerId: 'cust-1', pickupDate, deliveryDate }
-    );
+  it('never assigns a cleaner: every order is created pending_assignment', () => {
+    const data = buildOrderData(ORDER_DEFAULTS, { customerId: 'cust-1', pickupDate, deliveryDate });
 
     expect(data.status).toBe('pending_assignment');
     expect(data.cleaner_id).toBeNull();

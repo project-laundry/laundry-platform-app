@@ -26,13 +26,9 @@ import {
   deliveryNote,
   isDeliveryIfAbsent,
 } from '@/lib/config/delivery';
-import type { DeliveryIfAbsent, Weekday } from '@/types/database';
+import type { DeliveryIfAbsent } from '@/types/database';
 import { buildDateChips } from './date-chips';
-import {
-  getAvailableWeekdaysAction,
-  getPickupPrefillAction,
-  validatePickupAddressAction,
-} from '@/app/orders/actions';
+import { getPickupPrefillAction, validatePickupAddressAction } from '@/app/orders/actions';
 import { OrderFlowShell } from '@/components/order-flow/OrderFlowShell';
 import { Section } from '@/components/order-flow/primitives';
 
@@ -103,10 +99,6 @@ function PickupForm() {
   const [deliveryInstructions, setDeliveryInstructions] = useState(
     orderData?.deliveryInstructions ?? ''
   );
-  const [weekdaysFetch, setWeekdaysFetch] = useState<{
-    city: SupportedCity;
-    weekdays: Weekday[];
-  } | null>(null);
   const [validating, setValidating] = useState(false);
   const [isNavigating, startNavigation] = useTransition();
   const [addressError, setAddressError] = useState<string | null>(null);
@@ -153,36 +145,12 @@ function PickupForm() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Fetch which weekdays cleaners in this city work.
-  useEffect(() => {
-    if (!derivedCity) return;
-    let cancelled = false;
-    getAvailableWeekdaysAction(derivedCity)
-      .then((weekdays) => {
-        if (!cancelled) setWeekdaysFetch({ city: derivedCity, weekdays });
-      })
-      .catch(() => {
-        if (!cancelled) setWeekdaysFetch({ city: derivedCity, weekdays: [] });
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [derivedCity]);
+  // The next bookable pickup dates. Built once: this form only mounts in the
+  // browser, after the store has hydrated.
+  const dateChips = useMemo(() => buildDateChips(), []);
 
-  // Only trust a fetch result for the current city (null = loading).
-  const availableWeekdays =
-    derivedCity && weekdaysFetch?.city === derivedCity ? weekdaysFetch.weekdays : null;
-
-  const dateChips = useMemo(
-    () => (availableWeekdays ? buildDateChips(availableWeekdays) : []),
-    [availableWeekdays]
-  );
-
-  // Ignore a selected date that's no longer offered (e.g. after a city change).
-  const pickupDate =
-    availableWeekdays && !dateChips.some((c) => c.iso === pickupDateChoice)
-      ? ''
-      : pickupDateChoice;
+  // Ignore a stored date that is no longer offered (it is in the past now).
+  const pickupDate = dateChips.some((c) => c.iso === pickupDateChoice) ? pickupDateChoice : '';
 
   const price = useMemo(
     () =>
@@ -352,26 +320,8 @@ function PickupForm() {
         title="Når passer det?"
         subtitle={SUBSCRIPTIONS_OFFERED ? 'Velg første hentedato.' : 'Velg hentedato.'}
       >
-        {!derivedCity ? (
-          <p className="text-sm text-medium-gray">
-            Fyll inn postnummeret ditt først, så viser vi ledige hentedager.
-          </p>
-        ) : availableWeekdays === null ? (
-          <div className="flex gap-2 overflow-x-auto pb-1">
-            {Array.from({ length: 6 }).map((_, i) => (
-              <div
-                key={i}
-                className="h-[4.5rem] w-16 shrink-0 animate-pulse rounded-2xl bg-cream-dark/50"
-              />
-            ))}
-          </div>
-        ) : dateChips.length === 0 ? (
-          <p className="text-sm text-medium-gray">
-            Ingen ledige hentedager i {derivedCity} ennå. Prøv igjen senere.
-          </p>
-        ) : (
-          // The row scrolls sideways with the scrollbar hidden; the fade on the
-          // right edge is what tells a phone user there are more dates.
+        {/* The row scrolls sideways with the scrollbar hidden; the fade on the
+            right edge is what tells a phone user there are more dates. */}
           <div className="relative after:pointer-events-none after:absolute after:inset-y-0 after:right-0 after:w-12 after:bg-gradient-to-l after:from-warm-white after:to-transparent">
           <div className="flex gap-2 overflow-x-auto pb-1 pr-10 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {dateChips.map((d) => {
@@ -396,7 +346,6 @@ function PickupForm() {
             })}
           </div>
           </div>
-        )}
         {/* The pickup hours, shown as soon as there is a date to choose
             (issue #97). Delivery uses the same window (see pickup-times.ts). */}
         {dateChips.length > 0 && (

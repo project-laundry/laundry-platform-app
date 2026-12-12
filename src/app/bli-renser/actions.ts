@@ -22,8 +22,6 @@ import {
 import { getCityFromPostalCode, serviceAreaText } from "@/lib/config/postal-codes";
 import {
   bankAccountError,
-  hasAnyWeekday,
-  normalizeWeeklySchedule,
   taxIdError,
   taxIdTakenMessage,
   validateTaxId,
@@ -199,14 +197,6 @@ export async function createCleanerProfileAction(
       return { success: false, error: "Svar på om du har tørketrommel" };
     }
 
-    // Step 4 asks for pickup weekdays (default Mon–Fri). Rebuild key-by-key so
-    // nothing but real booleans reaches the jsonb column, and require at least
-    // one day — the same rule as the settings page.
-    const weeklySchedule = normalizeWeeklySchedule(data.weeklySchedule);
-    if (!hasAnyWeekday(weeklySchedule)) {
-      return { success: false, error: "Velg minst én dag du tar imot henting" };
-    }
-
     // 3. Check if user already has a cleaner profile
     const existingCleaner = await getCleanerByUserId(user.id);
     if (existingCleaner) {
@@ -265,7 +255,6 @@ export async function createCleanerProfileAction(
       machine_condition: data.machineCondition,
       has_dryer: data.hasDryer,
       machine_photo_path: machinePhotoPath,
-      weekly_schedule: weeklySchedule,
     });
 
     if (createError || !cleaner) {

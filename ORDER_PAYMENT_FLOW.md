@@ -54,7 +54,7 @@ Flow:
 
 Test helper: `forceAcceptAgreementAction(agreementId)` (`actions.ts`) force-accepts via whitelisted phone numbers and polls for activation. Gated by `isVippsForceAcceptAllowed()` — `NEXT_PUBLIC_VIPPS_ALLOW_FORCE_ACCEPT=true` **and** the test `VIPPS_API_URL`; never by URL sniffing.
 
-Pre-pickup edit actions (all in `app/orders/actions.ts`): `updateOrderSpecialInstructionsAction`, `updateOrderIroningAction`, `updateOrderAddressAction`, `cancelOrderAction`, `updateOrderPickupDateAction` (smart cleaner reassignment).
+Pre-pickup edit actions (all in `app/orders/actions.ts`): `updateOrderSpecialInstructionsAction`, `updateOrderIroningAction`, `updateOrderAddressAction`, `cancelOrderAction`.
 
 ---
 
@@ -70,7 +70,7 @@ Handler: `POST src/app/api/webhooks/vipps/recurring/route.ts`. HMAC-SHA256 verif
 | `recurring.agreement-stopped.v1` | `handleAgreementStopped` | If actor `MERCHANT`: skip (already handled in-app). Else stop agreement + cancel subscription, then e-mail the admins (`reportError`) once per order that still needs payment (not cancelled, and not priced yet or priced above 0 with nothing captured). The order is **never** cancelled automatically. RESERVED charges are **not** auto-cancelled; PENDING/DUE charges are. |
 | `recurring.agreement-expired.v1` | `handleAgreementExpired` | Expire PaymentAgreement + Subscription. |
 
-`generateFirstOrder`: first checks `getOrderByPaymentAgreementId` — the first order is the only one carrying `payment_agreement_id`, so a hit means an earlier delivery already created it (skip the insert, still record the idempotent promo redemption). Otherwise validates `first_pickup_date` from `order_defaults`, creates Order (`pickup_scheduled` if a cleaner is assigned, else `pending_assignment`), sets `delivery_date = pickup_date + DAYS_PICKUP_TO_DELIVERY` (2 days), and throws (→ 500 → Vipps retry) if the insert fails.
+`generateFirstOrder`: first checks `getOrderByPaymentAgreementId` — the first order is the only one carrying `payment_agreement_id`, so a hit means an earlier delivery already created it (skip the insert, still record the idempotent promo redemption). Otherwise validates `first_pickup_date` from `order_defaults`, creates Order (`pending_assignment`, no cleaner — listed under «Ledige oppdrag»), sets `delivery_date = pickup_date + DAYS_PICKUP_TO_DELIVERY` (2 days), and throws (→ 500 → Vipps retry) if the insert fails.
 
 ---
 
@@ -86,7 +86,7 @@ Cleaner actions: `src/app/dashboard/cleaner/actions.ts`; admin fallbacks: `src/a
    - Triggers `checkAndGenerateNextOrders()` (rolling window).
    - Runs `stopVippsAgreementForCancelledSubscription` unconditionally (safe no-op). The function refuses while any Vipps charge for the subscription is still pending/authorized (orphan pending rows older than 15 min with no provider_reference are ignored) — stopping would cancel it — so on a same-day delivery it defers and the charge-captured webhook re-triggers it once the charge settles; when the charge captured before delivery (webhook no-op'd on the active order), completion performs the stop; a 0-total promo order (no charge event ever) stops here too. For a one-time order (no subscription) it runs `stopVippsAgreementForOneTimeOrder` instead: the agreement is stopped when nothing is left to charge (0 kr total, or the charge already captured), never while a charge is pending/authorized, and never while a failed charge awaits «Belast på nytt».
 
-`declineCleanerOrder(orderId)` (`cleaner/actions.ts`) appends the cleaner to `declined_by_cleaner_ids` and resets the order to `pending_assignment` (guarded `declineOrder`), then immediately tries the next available cleaner (`findAvailableCleaner` minus everyone who declined → guarded `assignCleanerToPendingOrder` → «Nytt oppdrag» e-mail to that cleaner). With nobody available the order stays `pending_assignment` and every admin gets the «Ordre venter på tildeling» e-mail.
+`acceptOrderAction(orderId)` (`cleaner/actions.ts`): a cleaner takes an order from «Ledige oppdrag» — guarded `assignCleanerToPendingOrder` (`pending_assignment` without a cleaner → `pickup_scheduled`), then the customer e-mail «Renseren din er på plass». `declineCleanerOrder(orderId)` appends the cleaner to `declined_by_cleaner_ids` and resets the order to `pending_assignment` (guarded `declineOrder`); the customer is told, the other cleaners get «Ledig oppdrag» again and the admins get «Ordre venter på renser». Nothing is re-assigned automatically.
 
 ---
 
@@ -124,7 +124,7 @@ Cleaner actions: `src/app/dashboard/cleaner/actions.ts`; admin fallbacks: `src/a
 
 **`lib/database/subscriptions.ts`** — `createSubscription` (status `pending_payment`), `getSubscriptionById`, `getActiveSubscriptionByCustomerId`, `activateSubscriptionOnAgreementActivation` (guarded on `pending_payment`, null when nothing matched), `updateSubscription`, `cancelSubscription` (also cancels its orders), `expireSubscription`.
 
-**`lib/database/orders.ts`** — `createOrder` (unique order_number; status from cleaner presence), `getOrderById`, `assignCleanerToOrder`, `assignCleanerToPendingOrder` (guarded automatic re-assignment after a decline), `getOrderForStaffEmail`, `updateOrderStatus` (stamps timestamps), `getUpcomingOrdersByCustomerId`, `getCompletedOrdersByCustomerId`, `updateOrderPricing`, `getOrdersByCleanerId`, `declineOrder`, `cancelOrdersBySubscriptionId`, `getOrderByPaymentAgreementId` (first order of an agreement; throws on query error).
+**`lib/database/orders.ts`** — `createOrder` (unique order_number), `getOrderById`, `assignCleanerToOrder`, `assignCleanerToPendingOrder` (guarded: a cleaner takes a waiting order), `getAvailableOrdersForCleaner` («Ledige oppdrag»), `getOrdersWaitingForCleaner` (daily admin e-mail), `getOrderForStaffEmail`, `updateOrderStatus` (stamps timestamps), `getUpcomingOrdersByCustomerId`, `getCompletedOrdersByCustomerId`, `updateOrderPricing`, `getOrdersByCleanerId`, `declineOrder`, `cancelOrdersBySubscriptionId`, `getOrderByPaymentAgreementId` (first order of an agreement; throws on query error).
 
 **`lib/database/payments.ts`** — `createPayment`, `updatePayment`, `authorizePayment`, `capturePaymentWithMetadata`, `failPaymentWithMetadata`, `cancelPaymentWithMetadata`, `refundPaymentWithMetadata`, `getPaymentByReference`, `hasUnsettledVippsPaymentForSubscription`.
 

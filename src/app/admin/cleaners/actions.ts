@@ -81,8 +81,9 @@ export async function rejectCleanerAction(
 
 /**
  * Admin fallback for a cleaner who cannot reach their settings page: pause
- * (is_accepting_orders = false) or resume (true) new assignments. Only
- * matching reads this flag, so already-assigned orders are unaffected.
+ * (is_accepting_orders = false) or resume (true) new orders. Only «Ledige
+ * oppdrag», taking an order and the admin's cleaner dropdown read this flag,
+ * so orders the cleaner already holds are unaffected.
  */
 export async function setCleanerAcceptingOrdersAction(
   cleanerId: string,

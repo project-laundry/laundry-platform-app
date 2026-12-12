@@ -7,23 +7,12 @@ import { createPaymentAgreement, getPaymentAgreementByProviderId, getPaymentAgre
 import { getCustomerByUserId } from "@/lib/database/customers";
 import { validatePromoCode } from "@/lib/database/promo-codes";
 import { calculateCustomerEstimate, oreToNok, withoutUnofferedIroning, type PromoTerms } from "@/lib/config/pricing";
-import {
-  findAvailableCleaner,
-  getAvailableWeekdaysForCity,
-} from "@/lib/database/cleaners";
 import { createVippsAgreement, stopVippsAgreementForOneTimeOrder } from "@/lib/payments/vipps/service";
 import { isVippsForceAcceptAllowed, pickVippsTestPhone } from "@/lib/payments/vipps/config";
 import { createVippsRecurringClient } from "@/lib/payments/vipps/recurring-client";
-import { getWeekdayFromDate, isWeekdayInSchedule, addDays, toISODateString, todayInOslo, daysBetweenISODates } from "@/lib/utils/date";
-import { MAX_DAYS_AHEAD, validateCheckoutInput } from "@/lib/validation/checkout";
-import {
-  DAYS_PICKUP_TO_DELIVERY,
-  RESCHEDULE_CLOSED_TEXT,
-  canCancelOrderSelf,
-  canReschedulePickupSelf,
-  earliestPickupDate,
-  selfCancelClosedText,
-} from "@/lib/config/order-timing";
+import { todayInOslo } from "@/lib/utils/date";
+import { validateCheckoutInput } from "@/lib/validation/checkout";
+import { canCancelOrderSelf, selfCancelClosedText } from "@/lib/config/order-timing";
 import { COMPANY } from "@/lib/config/company";
 import { OFFERED_CITIES, serviceAreaText } from "@/lib/config/postal-codes";
 import { TERMS_VERSION } from "@/lib/config/terms";
@@ -40,14 +29,12 @@ import {
 import { geocodeAddress, validateAddress, type AddressValidationReason } from "@/lib/maps/geocoding";
 import { isRateLimited } from "@/lib/utils/rate-limit";
 import { checkAndGenerateNextOrders } from "@/lib/services/order-generation";
-import { sendOrderCancelledEmail, sendPickupRescheduledEmail } from "@/lib/services/customer-emails";
-import { sendCleanerPickupRescheduledEmails } from "@/lib/services/staff-emails";
+import { sendOrderCancelledEmail } from "@/lib/services/customer-emails";
 import { approvePrice, declinePrice } from "@/lib/services/price-approval";
 import type { PriceDeclineInput } from "@/lib/config/price-approval";
 import { cancelSubscriptionAction } from "@/app/dashboard/subscription/actions";
 import { validatePostalCode } from "@/lib/validation/cleaner";
 import type {
-  Weekday,
   SubscriptionFrequency,
   SubscriptionOrderDefaults,
   CustomerEstimate,
@@ -162,13 +149,6 @@ export async function createSubscriptionAction(
   if (inputError) {
     return { displayError: inputError, error: "Invalid checkout input" };
   }
-  const availableWeekdays = await getAvailableWeekdaysForCity(input.location);
-  if (!availableWeekdays.includes(getWeekdayFromDate(input.firstPickupDate))) {
-    return {
-      displayError: "Ingen rensere er tilgjengelige denne dagen. Velg en ny hentedato.",
-      error: "No cleaner available on pickup weekday",
-    };
-  }
   const street = input.pickupAddress.street.trim();
   const specialInstructions = input.pickupAddress.specialInstructions?.trim() || undefined;
   const deliveryInstructions = deliveryNote(input.deliveryIfAbsent, input.deliveryInstructions) ?? undefined;
@@ -250,12 +230,6 @@ export async function createSubscriptionAction(
   const vippsFrequency: 'weekly' | 'biweekly' | 'monthly' =
     frequency === 'on_demand' ? 'monthly' : frequency;
 
-  // Find available cleaner
-  const cleaner = await findAvailableCleaner(
-    input.location,
-    new Date(input.firstPickupDate),
-  );
-
   // Create Vipps FLEXIBLE agreement (NO price parameter)
   const frequencyNorwegian = translateFrequency(frequency);
 
@@ -288,7 +262,6 @@ export async function createSubscriptionAction(
     location_city: input.location,
     special_instructions: washInstructions,
     default_needs_ironing: needsIroning,
-    default_cleaner_id: cleaner?.id || null,
     first_pickup_date: input.firstPickupDate,
     customer_estimate: customerEstimate,
     delivery_if_absent: input.deliveryIfAbsent,
@@ -579,15 +552,6 @@ export async function forceAcceptAgreementAction(
       error: error instanceof Error ? error.message : 'En feil oppstod',
     };
   }
-}
-
-/**
- * Get available weekdays for a city based on cleaner availability
- */
-export async function getAvailableWeekdaysAction(
-  city: string,
-): Promise<Weekday[]> {
-  return getAvailableWeekdaysForCity(city);
 }
 
 export interface PickupPrefill {
@@ -1081,161 +1045,6 @@ export async function cancelOrderAction(
   } catch (error) {
     console.error('Error cancelling order:', error);
     return { success: false, error: 'Noe gikk galt. Last siden på nytt og sjekk om bestillingen er kansellert.' };
-  }
-}
-
-export interface UpdatePickupDateResult {
-  success: boolean;
-  error?: string;
-  newPickupDate?: string;
-  newDeliveryDate?: string;
-  cleanerChanged?: boolean;
-  newCleanerName?: string;
-}
-
-/**
- * Update pickup date for an order
- * Customer can only update before pickup (pending_assignment, pickup_scheduled)
- * Automatically updates delivery date (pickup + 2 days)
- * Smart cleaner reassignment: keeps cleaner if they work on new day, otherwise finds new cleaner
- */
-export async function updateOrderPickupDateAction(
-  orderId: string,
-  newPickupDate: string
-): Promise<UpdatePickupDateResult> {
-  try {
-    const supabase = await createClient();
-    const { data: { user } } = await supabase.auth.getUser();
-
-    if (!user) {
-      return { success: false, error: 'Du er logget ut. Logg inn på nytt og prøv igjen.' };
-    }
-
-    const customer = await getCustomerByUserId(user.id);
-    if (!customer) {
-      return { success: false, error: 'Vi fant ikke kundeprofilen din. Logg inn på nytt og prøv igjen.' };
-    }
-
-    const order = await getOrderWithDetailsByIdAndCustomerId(orderId, customer.id);
-    if (!order) {
-      return { success: false, error: 'Vi fant ikke bestillingen. Last siden på nytt og prøv igjen.' };
-    }
-
-    // Verify order status is editable
-    if (!PRE_PICKUP_STATUSES.includes(order.status)) {
-      return {
-        success: false,
-        error: 'Kan ikke endre hentedato etter at ordren er hentet'
-      };
-    }
-
-    // From midnight (Norwegian time) at the start of the pickup day the
-    // customer can no longer move the date: the cleaner has planned the day.
-    // The reschedule page and RescheduleButton use the same function. Admins
-    // are not bound by this (updateOrderDetailsAction).
-    if (!canReschedulePickupSelf(order.scheduled_date)) {
-      return {
-        success: false,
-        error: `${RESCHEDULE_CLOSED_TEXT} Ta kontakt med oss på ${COMPANY.email}, så hjelper vi deg.`
-      };
-    }
-
-    // The new date must be bookable right now (same rule as the order flow;
-    // ISO dates compare correctly as strings).
-    const pickupDate = new Date(newPickupDate);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(newPickupDate) || newPickupDate < earliestPickupDate()) {
-      return {
-        success: false,
-        error: 'Hentedatoen er ikke lenger tilgjengelig. Velg en ny dato.'
-      };
-    }
-
-    // Same upper bound as checkout (validateCheckoutInput).
-    if (daysBetweenISODates(todayInOslo(), newPickupDate) > MAX_DAYS_AHEAD) {
-      return {
-        success: false,
-        error: `Hentedatoen kan ikke være mer enn ${MAX_DAYS_AHEAD} dager frem i tid.`
-      };
-    }
-
-    // Validate weekday has cleaner availability in order's city
-    const newWeekday = getWeekdayFromDate(newPickupDate);
-    const availableWeekdays = await getAvailableWeekdaysForCity(order.city);
-
-    if (!availableWeekdays.includes(newWeekday)) {
-      return {
-        success: false,
-        error: 'Ingen rensere tilgjengelig på denne dagen'
-      };
-    }
-
-    // Calculate new delivery date
-    const newDeliveryDate = toISODateString(addDays(pickupDate, DAYS_PICKUP_TO_DELIVERY));
-
-    // Smart cleaner reassignment: keep the current cleaner if they work on the
-    // new weekday, otherwise hand the order to one who does. The cleaner row is
-    // already joined by getOrderWithDetailsByIdAndCustomerId (order.cleaner), so
-    // no extra query is needed.
-    let newCleanerId = order.cleaner_id;
-    let cleanerChanged = false;
-    let newCleanerName: string | undefined;
-
-    if (order.cleaner_id && order.cleaner) {
-      const cleanerWorksOnNewDay = isWeekdayInSchedule(order.cleaner.weekly_schedule, newWeekday);
-
-      if (!cleanerWorksOnNewDay) {
-        const newCleaner = await findAvailableCleaner(order.city, pickupDate);
-        if (!newCleaner) {
-          return {
-            success: false,
-            error: 'Ingen rensere tilgjengelig på denne dagen. Vennligst velg en annen dato.'
-          };
-        }
-        newCleanerId = newCleaner.id;
-        cleanerChanged = true;
-        newCleanerName = newCleaner.display_name;
-      }
-    }
-
-    // Update order. cleaner_id / assigned_at are only written when the cleaner
-    // actually changed, so an unchanged assignment keeps its original timestamp.
-    const adminClient = createAdminClient();
-    const { error } = await adminClient
-      .from('orders')
-      .update({
-        scheduled_date: newPickupDate,
-        delivery_date: newDeliveryDate,
-        ...(cleanerChanged
-          ? { cleaner_id: newCleanerId, assigned_at: new Date().toISOString() }
-          : {}),
-      })
-      .eq('id', orderId);
-
-    if (error) {
-      console.error('Error updating pickup date:', error);
-      return { success: false, error: 'Kunne ikke oppdatere hentedato' };
-    }
-
-    // New-pickup-date e-mail (#29). `order` is the row as read BEFORE the
-    // write: its scheduled_date is the old date and its updated_at keys the
-    // send. Sends nothing when the date is unchanged. Never throws.
-    await sendPickupRescheduledEmail(orderId, order, 'customer');
-
-    // Tell the cleaner(s): «Ny hentedato» to the cleaner who keeps the order,
-    // or «Oppdraget er flyttet» to the previous cleaner plus «Nytt oppdrag»
-    // to the new one. Same `order` (the row BEFORE the write). Never throws.
-    await sendCleanerPickupRescheduledEmails(orderId, order);
-
-    return {
-      success: true,
-      newPickupDate,
-      newDeliveryDate,
-      cleanerChanged,
-      newCleanerName,
-    };
-  } catch (error) {
-    console.error('Error updating pickup date:', error);
-    return { success: false, error: 'En feil oppstod' };
   }
 }
 

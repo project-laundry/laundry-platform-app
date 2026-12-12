@@ -14,7 +14,7 @@ type BadgeVariant =
  * Norwegian labels for order statuses
  */
 export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
-  pending_assignment: 'Venter på tildeling',
+  pending_assignment: 'Venter på renser',
   pickup_scheduled: 'Planlagt henting',
   picked_up: 'Hentet',
   awaiting_price_approval: 'Venter på prisgodkjenning',

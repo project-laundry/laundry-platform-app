@@ -1,63 +1,10 @@
-// Cleaner database operations and matching logic
+// Cleaner database operations
 
 import type { PostgrestError } from '@supabase/supabase-js';
 import { createAdminClient } from '@/lib/supabase/admin';
-import type { Cleaner, CleanerVerificationStatus, User, Weekday } from '@/types/database';
-import { getWeekdayFromDate, isWeekdayInSchedule } from '@/lib/utils/date';
+import type { Cleaner, CleanerVerificationStatus, User } from '@/types/database';
 import { getLatestEquipmentChecks } from '@/lib/database/equipment-checks';
 import { filterByValidEquipmentCheck } from '@/lib/config/equipment-check';
-import { ACTIVE_STATUSES } from '@/lib/utils/order-status';
-
-/** Every non-terminal status an order with a cleaner can have. */
-const ASSIGNED_ACTIVE_STATUSES = ACTIVE_STATUSES.filter((status) => status !== 'pending_assignment');
-
-/**
- * Select cleaner with least workload from a list of candidates
- * @param cleaners - Candidate cleaners to choose from
- * @returns Cleaner with fewest active orders, or random if query fails
- */
-export async function selectCleanerWithLeastWorkload(cleaners: Cleaner[]): Promise<Cleaner> {
-  if (cleaners.length === 1) {
-    return cleaners[0];
-  }
-
-  const supabase = createAdminClient();
-  const cleanerIds = cleaners.map(c => c.id);
-
-  // Count non-terminal orders per cleaner (anything not completed/cancelled)
-  const { data: orders, error: ordersError } = await supabase
-    .from('orders')
-    .select('cleaner_id')
-    .in('cleaner_id', cleanerIds)
-    .in('status', ASSIGNED_ACTIVE_STATUSES);
-
-  if (ordersError) {
-    // If we can't get order counts, fall back to random selection
-    const randomIndex = Math.floor(Math.random() * cleaners.length);
-    return cleaners[randomIndex];
-  }
-
-  // Count orders per cleaner
-  const orderCounts = new Map<string, number>();
-  cleanerIds.forEach(id => orderCounts.set(id, 0));
-
-  orders?.forEach(order => {
-    if (order.cleaner_id) {
-      const current = orderCounts.get(order.cleaner_id) || 0;
-      orderCounts.set(order.cleaner_id, current + 1);
-    }
-  });
-
-  // Find cleaner(s) with minimum workload
-  const minWorkload = Math.min(...Array.from(orderCounts.values()));
-  const cleanersWithMinWorkload = cleaners.filter(
-    cleaner => orderCounts.get(cleaner.id) === minWorkload
-  );
-
-  // If multiple cleaners have same workload, pick randomly
-  const randomIndex = Math.floor(Math.random() * cleanersWithMinWorkload.length);
-  return cleanersWithMinWorkload[randomIndex];
-}
 
 /**
  * Keeps the cleaners whose equipment check is valid (see
@@ -65,7 +12,7 @@ export async function selectCleanerWithLeastWorkload(cleaners: Cleaner[]): Promi
  * orders. Fails closed: when the checks cannot be read, nobody is available —
  * the same outcome as when the cleaners query itself fails.
  */
-async function withValidEquipmentCheck(cleaners: Cleaner[]): Promise<Cleaner[]> {
+async function withValidEquipmentCheck<T extends Cleaner>(cleaners: T[]): Promise<T[]> {
   if (cleaners.length === 0) return [];
 
   const latestChecks = await getLatestEquipmentChecks(cleaners.map((cleaner) => cleaner.id));
@@ -75,68 +22,20 @@ async function withValidEquipmentCheck(cleaners: Cleaner[]): Promise<Cleaner[]> 
 }
 
 /**
- * Find an available cleaner for a customer based on matching criteria
- * @param customerCity - The city from customer's address
- * @param pickupWeekday - The date of the scheduled pickup
- * @param excludeCleanerIds - Cleaners to exclude (e.g., declined)
- * @returns Matching cleaner or null if none found
+ * The cleaners in a city who can get a new order right now: approved,
+ * accepting orders, with a valid equipment check. Each with the linked user
+ * row (the «Ledig oppdrag» e-mail needs the address). Used by the admin's
+ * cleaner dropdown, assignCleanerAction and sendCleanersNewMissionEmail.
  */
-export async function findAvailableCleaner(
-  customerCity: string,
-  scheduledDate: Date,
-  excludeCleanerIds: string[] = []
-): Promise<Cleaner | null> {
-  const supabase = createAdminClient();
-
-  // Get all approved cleaners who are accepting orders in the customer's city
-  const { data: cleaners, error } = await supabase
-    .from('cleaners')
-    .select('*')
-    .eq('verification_status', 'approved')
-    .eq('is_accepting_orders', true)
-    .ilike('base_city', customerCity);
-
-  if (error || !cleaners || cleaners.length === 0) {
-    return null;
-  }
-
-  // Only cleaners with a valid equipment check get new orders.
-  const eligibleCleaners = await withValidEquipmentCheck(cleaners);
-
-  // Filter by criteria
-  const matchingCleaners = eligibleCleaners.filter((cleaner) => {
-    // Skip excluded cleaners
-    if (excludeCleanerIds.includes(cleaner.id)) {
-      return false;
-    }
-
-    const pickupWeekday = getWeekdayFromDate(scheduledDate);
-
-    // Check if cleaner works on the pickup weekday
-    if (!isWeekdayInSchedule(cleaner.weekly_schedule, pickupWeekday)) {
-      return false;
-    }
-
-    return true;
-  });
-
-  if (matchingCleaners.length === 0) {
-    return null;
-  }
-
-  // Load balance: select cleaner with fewest active orders
-  return await selectCleanerWithLeastWorkload(matchingCleaners);
-}
-
-/**
- * Get all available cleaners for a city
- */
-export async function getAvailableCleanersForCity(city: string): Promise<Cleaner[]> {
+export async function getAvailableCleanersForCity(city: string): Promise<CleanerWithUser[]> {
   const supabase = createAdminClient();
 
   const { data: cleaners, error } = await supabase
     .from('cleaners')
-    .select('*')
+    .select(`
+      *,
+      user:users!user_id(*)
+    `)
     .eq('verification_status', 'approved')
     .eq('is_accepting_orders', true)
     .ilike('base_city', city);
@@ -146,25 +45,19 @@ export async function getAvailableCleanersForCity(city: string): Promise<Cleaner
   }
 
   // Only cleaners with a valid equipment check get new orders.
-  return withValidEquipmentCheck(cleaners);
+  return withValidEquipmentCheck(cleaners as CleanerWithUser[]);
 }
 
 /**
- * Get all weekdays that have at least one available cleaner in a city
+ * Whether this cleaner may take a new order right now: approved, accepting
+ * orders and with a valid equipment check — the same three rules as
+ * getAvailableCleanersForCity, for one cleaner. Fails closed.
  */
-export async function getAvailableWeekdaysForCity(city: string): Promise<Weekday[]> {
-  const cleaners = await getAvailableCleanersForCity(city);
-
-  if (cleaners.length === 0) {
-    return [];
+export async function canCleanerTakeNewOrders(cleaner: Cleaner): Promise<boolean> {
+  if (cleaner.verification_status !== 'approved' || !cleaner.is_accepting_orders) {
+    return false;
   }
-
-  const allWeekdays: Weekday[] = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
-
-  // Return weekdays where at least one cleaner is available
-  return allWeekdays.filter(weekday =>
-    cleaners.some(cleaner => isWeekdayInSchedule(cleaner.weekly_schedule, weekday))
-  );
+  return (await withValidEquipmentCheck([cleaner])).length === 1;
 }
 
 /**
@@ -349,8 +242,8 @@ export async function getCleanerWithUserById(cleanerId: string): Promise<Cleaner
  * Activate (approve) or deactivate (suspend) a cleaner.
  * Approve doubles as the approval step for 'pending' applications, re-activates
  * a suspended cleaner, and overrides an earlier rejection — it clears
- * suspended_at, rejected_at and rejection_reason. Suspend removes the cleaner
- * from all matching (findAvailableCleaner and getAvailableCleanersForCity
+ * suspended_at, rejected_at and rejection_reason. A suspended cleaner can take
+ * no new orders (getAvailableCleanersForCity and canCleanerTakeNewOrders
  * require verification_status = 'approved'). Rejection is rejectCleaner below.
  */
 export async function setCleanerVerificationStatus(

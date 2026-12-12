@@ -169,7 +169,7 @@ function SuccessView({ recurring }: { recurring: boolean }) {
           </li>
           <li className="flex items-start">
             <span className="mr-2 font-serif font-semibold text-sea-green">2.</span>
-            Henting: Vi kommer innom og henter tøyet på datoen du har valgt.
+            Henting: Oppdraget er sendt til godkjente rensere i området, og du får en e-post når en renser har tatt det. Renseren henter tøyet på datoen du har valgt.
           </li>
           <li className="flex items-start">
             <span className="mr-2 font-serif font-semibold text-sea-green">3.</span>
