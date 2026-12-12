@@ -1,5 +1,5 @@
 // The wash flow between pickup and "ready": counting the washes (which sets
-// the price), starting the wash and starting the ironing. NOT a server action: a plain module, so it
+// the price), starting the wash, the drying and the ironing. NOT a server action: a plain module, so it
 // only runs behind a role-guarded caller (same rule as ready-order.ts). The
 // callers are the cleaner's submitWashCountAction / startWashAction and the
 // admin's adminSubmitWashCountAction / adminStartWashAction.
@@ -190,14 +190,28 @@ export async function startWash(orderId: string): Promise<WashFlowResult> {
 }
 
 /**
- * «Vasken er ferdig – start stryking»: guarded `in_cleaning → in_ironing`
+ * «Vasken er ferdig – start tørking»: guarded `in_cleaning → in_drying`
+ * (in_drying_at is stamped by the write). No e-mail. Every order passes the
+ * drying phase. The caller has already checked that the order belongs to the
+ * cleaner.
+ */
+export async function startDrying(orderId: string): Promise<WashFlowResult> {
+  const updated = await updateOrderStatusGuarded(orderId, 'in_cleaning', 'in_drying');
+  if (!updated) {
+    return { success: false, error: 'Tørkingen kan bare startes mens tøyet vaskes — last siden på nytt' };
+  }
+  return { success: true };
+}
+
+/**
+ * «Tørkingen er ferdig – start stryking»: guarded `in_drying → in_ironing`
  * (in_ironing_at is stamped by the write). No e-mail. Only for an order with
  * ironing — the caller checks that, and that the order belongs to the cleaner.
  */
 export async function startIroning(orderId: string): Promise<WashFlowResult> {
-  const updated = await updateOrderStatusGuarded(orderId, 'in_cleaning', 'in_ironing');
+  const updated = await updateOrderStatusGuarded(orderId, 'in_drying', 'in_ironing');
   if (!updated) {
-    return { success: false, error: 'Strykingen kan bare startes mens tøyet vaskes — last siden på nytt' };
+    return { success: false, error: 'Strykingen kan bare startes mens tøyet tørkes — last siden på nytt' };
   }
   return { success: true };
 }

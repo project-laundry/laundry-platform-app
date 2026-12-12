@@ -52,6 +52,8 @@ function timestampForStatus(order: OrderWithRelations): string | null {
       return order.ready_to_wash_at;
     case 'in_cleaning':
       return order.in_cleaning_at;
+    case 'in_drying':
+      return order.in_drying_at;
     case 'in_ironing':
       return order.in_ironing_at;
     case 'ready_for_delivery':

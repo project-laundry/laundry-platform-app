@@ -52,6 +52,7 @@ describe('selectCleanerWithLeastWorkload', () => {
       'price_declined',
       'ready_to_wash',
       'in_cleaning',
+      'in_drying',
       'in_ironing',
       'ready_for_delivery',
       'out_for_delivery',

@@ -14,6 +14,7 @@ import { AwaitingApprovalStep } from './AwaitingApprovalStep';
 import { PriceDeclinedStep } from './PriceDeclinedStep';
 import { StartWashStep } from './StartWashStep';
 import { WashingStep } from './WashingStep';
+import { DryingStep } from './DryingStep';
 import { IroningStep } from './IroningStep';
 import { DeliverStep } from './DeliverStep';
 import { DeliveryDateRow } from './DeliveryDateRow';
@@ -47,6 +48,7 @@ const STATUS_CONFIG: Record<OrderStatus, { label: string; className: string }> =
   price_declined: { label: 'Pris avslått', className: 'bg-amber-50 text-amber-800' },
   ready_to_wash: { label: 'Klar til vask', className: 'bg-nordic-blue/10 text-nordic-blue' },
   in_cleaning: { label: 'Vaskes', className: 'bg-nordic-blue/10 text-nordic-blue' },
+  in_drying: { label: 'Tørkes', className: 'bg-nordic-blue/10 text-nordic-blue' },
   in_ironing: { label: 'Strykes', className: 'bg-nordic-blue/10 text-nordic-blue' },
   ready_for_delivery: { label: 'Klar til levering', className: 'bg-sea-green/10 text-sea-green' },
   out_for_delivery: { label: 'Leveres', className: 'bg-sea-green/10 text-sea-green' },
@@ -54,7 +56,7 @@ const STATUS_CONFIG: Record<OrderStatus, { label: string; className: string }> =
   cancelled: { label: 'Kansellert', className: 'bg-red-50 text-red-700' },
 };
 
-// The cleaner's journey: pick up, count, wash (and iron), deliver.
+// The cleaner's journey: pick up, count, wash (then dry, and iron), deliver.
 // out_for_delivery belongs to the (dormant) driver flow — an old order in it
 // shows its place in the journey but has no button.
 const JOURNEY = ['Hent', 'Tell opp', 'Vask', 'Lever'];
@@ -65,6 +67,7 @@ const JOURNEY_POSITION: Partial<Record<OrderStatus, number>> = {
   price_declined: 1,
   ready_to_wash: 2,
   in_cleaning: 2,
+  in_drying: 2,
   in_ironing: 2,
   ready_for_delivery: 3,
   out_for_delivery: 3,
@@ -134,10 +137,10 @@ export default async function OrderDetailsPage({ params }: OrderDetailsPageProps
   const customerName = order.customer.user.full_name;
   const customerFirstName = customerName.split(' ')[0];
   const journeyPosition = JOURNEY_POSITION[order.status];
-  // While the bedding is being ironed the third segment says so.
-  const journeyLabels = JOURNEY.map((label, index) =>
-    index === 2 && order.status === 'in_ironing' ? 'Stryk' : label
-  );
+  // While the laundry is being dried or ironed the third segment says so.
+  const washSegmentLabel =
+    order.status === 'in_drying' ? 'Tørk' : order.status === 'in_ironing' ? 'Stryk' : 'Vask';
+  const journeyLabels = JOURNEY.map((label, index) => (index === 2 ? washSegmentLabel : label));
   const isActive = order.status !== 'completed' && order.status !== 'cancelled';
 
   // From pickup until delivery the cleaner can set a new estimated delivery
@@ -269,10 +272,18 @@ export default async function OrderDetailsPage({ params }: OrderDetailsPageProps
         <WashingStep
           orderId={order.id}
           washLoads={order.wash_loads}
+          washInstructions={order.special_instructions || null}
+        />
+      );
+      break;
+    case 'in_drying':
+      step = (
+        <DryingStep
+          orderId={order.id}
+          hasDryer={cleaner.has_dryer}
           needsIroning={needsIroning}
           ironedBeddingSets={ironedBeddingSets}
           totalCostOre={order.total_cost_ore}
-          washInstructions={order.special_instructions || null}
         />
       );
       break;

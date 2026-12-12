@@ -21,6 +21,7 @@ export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
   price_declined: 'Pris avslått',
   ready_to_wash: 'Klar til vask',
   in_cleaning: 'Vaskes',
+  in_drying: 'Tørkes',
   in_ironing: 'Strykes',
   ready_for_delivery: 'Klar for levering',
   out_for_delivery: 'Leveres',
@@ -39,6 +40,7 @@ export const ORDER_STATUS_VARIANT: Record<OrderStatus, BadgeVariant> = {
   price_declined: 'warning',
   ready_to_wash: 'info',
   in_cleaning: 'info',
+  in_drying: 'info',
   in_ironing: 'info',
   ready_for_delivery: 'info',
   out_for_delivery: 'info',
@@ -72,6 +74,7 @@ export const ORDER_STATUS_SEQUENCE: OrderStatus[] = [
   'price_declined',
   'ready_to_wash',
   'in_cleaning',
+  'in_drying',
   'in_ironing',
   'ready_for_delivery',
   'out_for_delivery',
@@ -101,8 +104,8 @@ export const PRE_WASH_STATUSES: readonly OrderStatus[] = [
   'ready_to_wash',
 ];
 
-/** Being washed or ironed. */
-export const WASHING_STATUSES: readonly OrderStatus[] = ['in_cleaning', 'in_ironing'];
+/** Being washed, dried or ironed. */
+export const WASHING_STATUSES: readonly OrderStatus[] = ['in_cleaning', 'in_drying', 'in_ironing'];
 
 /** Everything between pickup and "ready for delivery". */
 export const AT_CLEANER_STATUSES: readonly OrderStatus[] = [...PRE_WASH_STATUSES, ...WASHING_STATUSES];
@@ -128,6 +131,7 @@ export const ACTIVE_STATUSES: readonly OrderStatus[] = ORDER_STATUS_SEQUENCE.fil
 export const ADMIN_PRICEABLE_STATUSES: readonly OrderStatus[] = [
   'ready_to_wash',
   'in_cleaning',
+  'in_drying',
   'in_ironing',
   'ready_for_delivery',
 ];
@@ -172,6 +176,7 @@ export function customerProgressStatus(status: OrderStatus): OrderStatus | null 
     case 'price_declined':
     case 'ready_to_wash':
       return 'picked_up';
+    case 'in_drying':
     case 'in_ironing':
       return 'in_cleaning';
     case 'out_for_delivery':

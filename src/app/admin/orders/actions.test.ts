@@ -1073,14 +1073,14 @@ describe('overrideOrderPriceAction', () => {
   });
 
   it('allows an override in every counted, undelivered status', async () => {
-    for (const status of ['ready_to_wash', 'in_cleaning', 'in_ironing', 'ready_for_delivery']) {
+    for (const status of ['ready_to_wash', 'in_cleaning', 'in_drying', 'in_ironing', 'ready_for_delivery']) {
       m(getOrderById).mockResolvedValue({ ...IN_CLEANING_ORDER, status });
 
       const result = await overrideOrderPriceAction('ord-1', { wash_loads: 3, pricing_notes: '' });
 
       expect(result).toEqual({ success: true });
     }
-    expect(updateOrderPricingByAdmin).toHaveBeenCalledTimes(4);
+    expect(updateOrderPricingByAdmin).toHaveBeenCalledTimes(5);
   });
 
   it('refuses an order that is delivered back unwashed', async () => {

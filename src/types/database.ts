@@ -31,6 +31,7 @@ export type OrderStatus =
   | 'price_declined'
   | 'ready_to_wash'
   | 'in_cleaning'
+  | 'in_drying'
   | 'in_ironing'
   | 'ready_for_delivery'
   | 'out_for_delivery'
@@ -110,7 +111,7 @@ export interface Cleaner {
   machine_capacity_kg: number | null;
   machine_year: number | null;
   machine_condition: CleanerMachineCondition | null;
-  // Tumble dryer (onboarding step 3 / settings) — adds the dryer task and photo to the equipment check
+  // Tumble dryer (onboarding step 3 / settings) — adds the dryer task and photo to the equipment check, and picks the text of the drying step
   has_dryer: boolean;
   // Storage path of the washing machine photo from onboarding (null for profiles created before it was stored)
   machine_photo_path: string | null;
@@ -283,6 +284,7 @@ export interface Order {
   price_declined_at: string | null;
   ready_to_wash_at: string | null;
   in_cleaning_at: string | null;
+  in_drying_at: string | null;
   in_ironing_at: string | null;
   ready_for_delivery_at: string | null;
   out_for_delivery_at: string | null;

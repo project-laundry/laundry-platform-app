@@ -17,7 +17,7 @@ import {
 /**
  * «Tøyet er klart til levering», the checklist the cleaner ticks first, and its confirm. Confirming CHARGES the
  * customer the counted price (markOrderReadyForDelivery). The last control of
- * the washing step (order without ironing) and of the ironing step — rendered
+ * the drying step (order without ironing) and of the ironing step — rendered
  * as direct children of the step's card, so the card's spacing applies.
  */
 export function MarkReadyControl({

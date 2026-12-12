@@ -163,6 +163,8 @@ function statusChangedText(
       return audience === 'admin' ? text('Klar til vask') : null;
     case 'in_cleaning':
       return text('Vasken er startet');
+    case 'in_drying':
+      return text('Tørkingen er startet');
     case 'in_ironing':
       return text('Strykingen er startet');
     case 'ready_for_delivery':

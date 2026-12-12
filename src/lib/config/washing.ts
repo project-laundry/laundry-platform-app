@@ -36,6 +36,14 @@ export const WASH_RULE_CUSTOMER_TEXT = `Vi vasker på ${DEFAULT_WASH_TEMPERATURE
 /** Cleaner: the same rule while the laundry is being washed (WashingStep). */
 export const WASH_RULE_CLEANER_TEXT = `Vask hver pose for seg – ikke bland poser. Vask på ${DEFAULT_WASH_TEMPERATURE} grader hvis kunden ikke har bedt om noe annet. Sengetøy vaskes på ${BEDDING_WASH_TEMPERATURE} grader.`;
 
+/** Cleaner: how to dry the laundry (DryingStep). The text depends on whether
+ *  the cleaner has a tumble dryer (cleaners.has_dryer). */
+export function dryingCleanerText(hasDryer: boolean): string {
+  return hasDryer
+    ? 'Tørk tøyet i tørketrommelen på lav varme. Sjekk vaskelappen – plagg som ikke tåler trommel, henges til tørk. Hold hver pose for seg.'
+    : 'Heng tøyet til tørk innendørs på et rent og tørt sted, uten røyk, matos eller kjæledyr. Hold hver pose for seg. Tøyet skal være helt tørt før du pakker det.';
+}
+
 /** Norwegian, customer-facing error for a wash instruction, or null. */
 export function washInstructionsError(value: unknown): string | null {
   if (value == null) return null;
