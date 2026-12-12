@@ -217,6 +217,23 @@ describe('describeOrderEvent — the other events', () => {
     expect(describeOrderEvent(event('delivery_date_changed', { from: '2026-12-04' }, 'cleaner'), 'customer')).toBeNull();
   });
 
+  it('shows documented damage with the number of photos', () => {
+    const one = event('damage_documented', { count: 1 }, 'cleaner');
+    const three = event('damage_documented', { count: 3 }, 'admin');
+
+    expect(describeOrderEvent(one, 'customer')).toEqual({
+      label: 'Renseren dokumenterte skader på tøyet før vask',
+      detail: '1 bilde',
+    });
+    expect(describeOrderEvent(three, 'cleaner')).toEqual({
+      label: 'Skader på tøyet er dokumentert før vask',
+      detail: '3 bilder',
+    });
+    expect(describeOrderEvent(three, 'admin')?.label).toBe('Skader på tøyet er dokumentert før vask');
+    expect(describeOrderEvent(event('damage_documented', {}, 'cleaner'), 'customer')).toBeNull();
+    expect(describeOrderEvent(event('damage_documented', { count: 0 }, 'cleaner'), 'admin')).toBeNull();
+  });
+
   it('skips an unknown event type', () => {
     expect(describeOrderEvent(event('no_such_event' as OrderEventType, {}), 'admin')).toBeNull();
   });

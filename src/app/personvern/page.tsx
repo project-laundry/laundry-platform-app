@@ -37,7 +37,7 @@ export default function PersonvernPage() {
                 Personvernerklæring
               </h1>
               <p className="text-sm text-medium-gray">
-                Sist oppdatert: 02.12.2026
+                Sist oppdatert: 12.12.2026
               </p>
               <p className="text-sm text-medium-gray mt-2">
                 Denne erklæringen gjelder for kunder. Er du tilknyttet
@@ -126,9 +126,10 @@ export default function PersonvernPage() {
                   henteadresse (gateadresse, postnummer, by, land),
                   spesielle instruksjoner for henting og levering, planlagte
                   hente- og leveringsdatoer, mengde vask (for eksempel
-                  mørke/lyse vasker), faktisk vekt, notater fra renseren, og
-                  svaret ditt når du godkjenner eller avslår en pris – også det
-                  du skriver til renseren hvis du avslår.
+                  mørke/lyse vasker), faktisk vekt, notater fra renseren,
+                  bilder og notater renseren registrerer hvis tøyet har skader
+                  før vask, og svaret ditt når du godkjenner eller avslår en
+                  pris – også det du skriver til renseren hvis du avslår.
                 </li>
                 <li>
                   <span className="font-medium">Betalingsopplysninger:</span>{" "}

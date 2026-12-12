@@ -552,7 +552,7 @@ describe('adminStartWashAction', () => {
     const result = await adminStartWashAction('ord-1');
 
     expect(result).toEqual({ success: true });
-    expect(startWash).toHaveBeenCalledWith('ord-1');
+    expect(startWash).toHaveBeenCalledWith('ord-1', { role: 'admin', userId: 'admin-1' });
     expect(revalidatePath).toHaveBeenCalledWith('/admin/orders/ord-1');
   });
 

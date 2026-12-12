@@ -18,6 +18,7 @@ export type OrderEventType =
   | 'price_approved'
   | 'price_declined'
   | 'returned_unwashed'
+  | 'damage_documented'
   | 'delivery_date_changed';
 
 export type OrderEventActorRole = 'customer' | 'cleaner' | 'admin' | 'system';
@@ -69,6 +70,11 @@ export interface DeliveryDateChangedEventData {
   to: string;
 }
 
+export interface DamageDocumentedEventData {
+  /** Number of damage reports on the order when the wash started. */
+  count: number;
+}
+
 /** The `data` of each event type that application code writes. */
 export interface OrderEventDataByType {
   wash_counted: WashCountedEventData;
@@ -76,6 +82,7 @@ export interface OrderEventDataByType {
   price_approved: Record<string, never>;
   price_declined: PriceDeclinedEventData;
   returned_unwashed: Record<string, never>;
+  damage_documented: DamageDocumentedEventData;
   delivery_date_changed: DeliveryDateChangedEventData;
 }
 
@@ -259,6 +266,16 @@ export function describeOrderEvent(
     case 'returned_unwashed':
       return text('Tøyet leveres tilbake uvasket', byAdmin ? 'Registrert av NooraCare' : null);
 
+    case 'damage_documented': {
+      const count = num(data.count);
+      if (count === null || count < 1) return null;
+      return text(
+        audience === 'customer'
+          ? 'Renseren dokumenterte skader på tøyet før vask'
+          : 'Skader på tøyet er dokumentert før vask',
+        `${count} ${count === 1 ? 'bilde' : 'bilder'}`
+      );
+    }
     case 'delivery_date_changed': {
       const from = str(data.from);
       const to = str(data.to);

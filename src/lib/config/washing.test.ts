@@ -2,15 +2,23 @@ import { describe, it, expect } from 'vitest';
 import { READY_CHECKLIST, dryingCleanerText, startWashChecklist } from './washing';
 
 describe('startWashChecklist', () => {
-  it('has five items when the customer wrote no wash instructions', () => {
+  it('has six items when the customer wrote no wash instructions', () => {
     const items = startWashChecklist(false);
-    expect(items).toHaveLength(5);
+    expect(items).toHaveLength(6);
     expect(items.some((item) => item.label.includes('vaskeinstrukser'))).toBe(false);
+  });
+
+  it('asks the cleaner to check for damage right after the pockets', () => {
+    const items = startWashChecklist(false);
+    expect(items[0]).toEqual({ label: 'Lommene er sjekket og tømt' });
+    expect(items[1]).toEqual({
+      label: 'Alt tøyet er sjekket for skader – skadede plagg er fotografert og dokumentert',
+    });
   });
 
   it('starts with the wash-instructions item when the customer wrote some', () => {
     const items = startWashChecklist(true);
-    expect(items).toHaveLength(6);
+    expect(items).toHaveLength(7);
     expect(items[0].label).toBe('Jeg har lest kundens vaskeinstrukser for denne ordren');
     expect(items.slice(1)).toEqual(startWashChecklist(false));
   });

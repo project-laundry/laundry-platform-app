@@ -584,10 +584,10 @@
 
 - `id` (UUID, PK)
 - `order_id` (UUID, FK → orders, ON DELETE CASCADE)
-- `type` (text) - `status_changed`, `wash_counted`, `price_overridden`, `price_approved`, `price_declined`, `returned_unwashed`, `delivery_date_changed`
+- `type` (text) - `status_changed`, `wash_counted`, `price_overridden`, `price_approved`, `price_declined`, `returned_unwashed`, `damage_documented`, `delivery_date_changed`
 - `actor_role` (text) - `customer`, `cleaner`, `admin` or `system` (CHECK constraint)
 - `actor_user_id` (UUID, nullable) - `users.id` of the person; NULL for `system`
-- `data` (JSONB) - Per type, shapes in `src/lib/config/order-events.ts`: `status_changed` `{ from, to }`; `wash_counted` `{ wash_loads, ironed_bedding_sets, full_price_ore, discount_ore, total_cost_ore, note, needs_approval }`; `price_overridden` `{ wash_loads, ironed_bedding_sets, total_cost_ore, note }`; `price_approved` `{}`; `price_declined` `{ choice, message }`; `returned_unwashed` `{}`; `delivery_date_changed` `{ from, to }`
+- `data` (JSONB) - Per type, shapes in `src/lib/config/order-events.ts`: `status_changed` `{ from, to }`; `wash_counted` `{ wash_loads, ironed_bedding_sets, full_price_ore, discount_ore, total_cost_ore, note, needs_approval }`; `price_overridden` `{ wash_loads, ironed_bedding_sets, total_cost_ore, note }`; `price_approved` `{}`; `price_declined` `{ choice, message }`; `returned_unwashed` `{}`; `damage_documented` `{ count }`; `delivery_date_changed` `{ from, to }`
 - `created_at` (timestamp)
 
 **Notes:**
@@ -618,6 +618,25 @@
 - Written only with the service role; RLS is enabled with no policies and anon/authenticated hold no grants. The bucket has no storage policies.
 
 **Indexes:** (`cleaner_id`, `submitted_at` DESC)
+
+### OrderDamageReport
+
+**Description:** One damaged piece of laundry the cleaner documented before the wash (table `order_damage_reports`): a photo and an optional note. Shown to the cleaner, the customer (order page) and the admin (order page).
+
+**Fields:**
+
+- `id` (UUID, PK) - Made up by the cleaner's browser; also the file name of the photo
+- `order_id` (UUID, FK → orders, ON DELETE CASCADE)
+- `photo_path` (text) - Path in the private storage bucket `order-damage-photos` (`<order id>/<report id>.jpg`)
+- `note` (text, nullable, max 500) - The cleaner's note
+- `created_at` (timestamp)
+
+**Notes:**
+
+- Added and removed only by the order's cleaner (`addDamageReportAction` / `deleteDamageReportAction`) while the order is in `PRE_WASH_STATUSES`; read-only once the wash has started. At most `DAMAGE_REPORTS_MAX_PER_ORDER` (10) per order (`lib/config/damage-reports.ts`).
+- Written only with the service role; RLS is enabled with no policies and anon/authenticated hold no grants. The bucket has no storage policies; pages show a photo through a signed URL valid for one hour.
+
+**Indexes:** (`order_id`, `created_at`)
 
 ### RateLimitHit
 

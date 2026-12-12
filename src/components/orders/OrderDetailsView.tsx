@@ -8,6 +8,8 @@ import { OrderTimeline } from '@/components/orders/OrderTimeline';
 import { PriceApprovalCard } from '@/components/orders/PriceApprovalCard';
 import { latestPriceDeclineMessage } from '@/lib/config/price-approval';
 import type { OrderEvent } from '@/lib/config/order-events';
+import { DamageReportList } from '@/components/orders/DamageReportList';
+import type { DamageReportView } from '@/lib/config/damage-reports';
 import { CancelOrderButton } from '@/components/orders/CancelOrderButton';
 import { RescheduleButton } from '@/components/orders/RescheduleButton';
 import { EditableSpecialInstructions } from '@/components/orders/EditableSpecialInstructions';
@@ -72,11 +74,14 @@ function timestampForStatus(order: OrderWithRelations): string | null {
 export function OrderDetailsView({
   order,
   events,
+  damageReports,
   viewOnly,
 }: {
   order: OrderWithRelations;
   /** The order feed, oldest first; null when it could not be read. */
   events: OrderEvent[] | null;
+  /** Damage the cleaner documented before the wash; null when it could not be read. */
+  damageReports: DamageReportView[] | null;
   /** «Se som»: an admin is looking at the customer's page — the approval buttons are hidden. */
   viewOnly: boolean;
 }) {
@@ -361,6 +366,24 @@ export function OrderDetailsView({
             </div>
           </div>
         </section>
+
+        {/* Damage the cleaner documented before the wash */}
+        {damageReports && damageReports.length > 0 && (
+          <section
+            className="mt-4 animate-in fade-in slide-in-from-bottom-3 duration-500"
+            style={{ animationDelay: '150ms' }}
+          >
+            <div className="rounded-3xl border border-cream-dark/80 bg-warm-white/80 p-5 shadow-[var(--shadow-card)] backdrop-blur">
+              <h2 className="font-serif text-lg font-semibold text-dark-gray">
+                Skader registrert før vask
+              </h2>
+              <p className="mb-3 mt-1 text-sm text-medium-gray">
+                Renseren så dette på tøyet ditt før vask og har tatt bilde av det.
+              </p>
+              <DamageReportList reports={damageReports} />
+            </div>
+          </section>
+        )}
 
         {/* Wash instructions */}
         <section
