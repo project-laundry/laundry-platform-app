@@ -3,6 +3,7 @@ import { ViewAsBanner } from '@/components/layout/ViewAsBanner';
 import { getViewer, getViewerCustomer } from '@/lib/auth/view-as';
 import { getOrderWithDetailsByIdAndCustomerId } from '@/lib/database/orders';
 import { getOrderEvents } from '@/lib/database/order-events';
+import { getDamageReportViews } from '@/lib/database/damage-reports';
 import { OrderDetailsView } from '@/components/orders/OrderDetailsView';
 
 interface OrderPageProps {
@@ -28,11 +29,19 @@ export default async function OrderDetailPage({ params }: OrderPageProps) {
     notFound();
   }
 
-  const events = await getOrderEvents(order.id);
+  const [events, damageReports] = await Promise.all([
+    getOrderEvents(order.id),
+    getDamageReportViews(order.id),
+  ]);
 
   return (
     <>
-      <OrderDetailsView order={order} events={events} viewOnly={viewer.viewAs} />
+      <OrderDetailsView
+        order={order}
+        events={events}
+        damageReports={damageReports}
+        viewOnly={viewer.viewAs}
+      />
       <ViewAsBanner />
     </>
   );

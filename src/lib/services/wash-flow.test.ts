@@ -3,6 +3,7 @@ import type { Mock } from 'vitest';
 
 vi.mock('@/lib/database/orders', () => ({ updateOrderStatusGuarded: vi.fn() }));
 vi.mock('@/lib/database/order-events', () => ({ addOrderEvent: vi.fn() }));
+vi.mock('@/lib/database/damage-reports', () => ({ getDamageReports: vi.fn() }));
 vi.mock('@/lib/services/customer-emails', () => ({
   sendWashCountedEmail: vi.fn(),
   sendPriceApprovalRequestEmail: vi.fn(),
@@ -10,6 +11,7 @@ vi.mock('@/lib/services/customer-emails', () => ({
 
 import { updateOrderStatusGuarded } from '@/lib/database/orders';
 import { addOrderEvent } from '@/lib/database/order-events';
+import { getDamageReports } from '@/lib/database/damage-reports';
 import { sendPriceApprovalRequestEmail, sendWashCountedEmail } from '@/lib/services/customer-emails';
 import { MAX_WASH_LOADS_PER_ORDER } from '@/lib/config/pricing';
 import { WASH_NOTE_MAX_LENGTH } from '@/lib/config/washing';
@@ -42,6 +44,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   m(updateOrderStatusGuarded).mockResolvedValue({ id: 'ord-1' });
   m(addOrderEvent).mockResolvedValue({ id: 'ev-1' });
+  m(getDamageReports).mockResolvedValue([]);
 });
 
 describe('submitWashCount', () => {
@@ -396,19 +399,48 @@ describe('submitWashCount — price above the customer estimate', () => {
 });
 
 describe('startWash', () => {
-  it('moves ready_to_wash to in_cleaning', async () => {
-    const result = await startWash('ord-1');
+  it('moves ready_to_wash to in_cleaning and writes no event without damage reports', async () => {
+    const result = await startWash('ord-1', CLEANER);
 
     expect(result).toEqual({ success: true });
     expect(updateOrderStatusGuarded).toHaveBeenCalledWith('ord-1', 'ready_to_wash', 'in_cleaning');
+    expect(getDamageReports).toHaveBeenCalledWith('ord-1');
+    expect(addOrderEvent).not.toHaveBeenCalled();
+  });
+
+  it('writes one damage_documented event with the number of reports', async () => {
+    m(getDamageReports).mockResolvedValue([{ id: 'rep-1' }, { id: 'rep-2' }]);
+
+    const result = await startWash('ord-1', CLEANER);
+
+    expect(result).toEqual({ success: true });
+    expect(addOrderEvent).toHaveBeenCalledTimes(1);
+    expect(addOrderEvent).toHaveBeenCalledWith({
+      order_id: 'ord-1',
+      type: 'damage_documented',
+      actor_role: 'cleaner',
+      actor_user_id: 'user-1',
+      data: { count: 2 },
+    });
+  });
+
+  it('still starts the wash when the damage reports cannot be read', async () => {
+    m(getDamageReports).mockResolvedValue(null);
+
+    const result = await startWash('ord-1', CLEANER);
+
+    expect(result).toEqual({ success: true });
+    expect(addOrderEvent).not.toHaveBeenCalled();
   });
 
   it('reports an order that is not ready to wash', async () => {
     m(updateOrderStatusGuarded).mockResolvedValue(null);
 
-    const result = await startWash('ord-1');
+    const result = await startWash('ord-1', CLEANER);
 
     expect(result).toEqual({ success: false, error: 'Ordren er ikke klar til vask — last siden på nytt' });
+    expect(getDamageReports).not.toHaveBeenCalled();
+    expect(addOrderEvent).not.toHaveBeenCalled();
   });
 });
 

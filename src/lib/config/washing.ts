@@ -61,11 +61,13 @@ export interface ChecklistItem {
 /**
  * Cleaner: what to tick before «Start vask». Nothing is stored — the list is a
  * reminder the cleaner has to go through for every order. The first item is
- * only there when the customer wrote wash instructions.
+ * only there when the customer wrote wash instructions. The damage item is
+ * about the «Skader på tøyet» card on the same page (DamageReportsCard).
  */
 export function startWashChecklist(hasWashInstructions: boolean): ChecklistItem[] {
   const items: ChecklistItem[] = [
     { label: 'Lommene er sjekket og tømt' },
+    { label: 'Alt tøyet er sjekket for skader – skadede plagg er fotografert og dokumentert' },
     {
       label:
         'Hver pose vaskes for seg – ikke blandet med andre poser, andre kunders tøy eller mitt eget',

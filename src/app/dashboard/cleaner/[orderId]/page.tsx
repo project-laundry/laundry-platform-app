@@ -18,6 +18,8 @@ import { DryingStep } from './DryingStep';
 import { IroningStep } from './IroningStep';
 import { DeliverStep } from './DeliverStep';
 import { DeliveryDateRow } from './DeliveryDateRow';
+import { DamageReportsCard } from './DamageReportsCard';
+import { getDamageReportViews } from '@/lib/database/damage-reports';
 import type { OrderDoor } from './step-ui';
 import {
   IRONING_OFFERED,
@@ -32,7 +34,7 @@ import { latestPriceDeclineMessage } from '@/lib/config/price-approval';
 import { buildSingleDestinationUrl } from '@/lib/utils/route';
 import { todayInOslo } from '@/lib/utils/date';
 import { deliveryEstimateRange } from '@/lib/config/order-timing';
-import { DELIVERY_DATE_EDITABLE_STATUSES } from '@/lib/utils/order-status';
+import { DELIVERY_DATE_EDITABLE_STATUSES, PRE_WASH_STATUSES } from '@/lib/utils/order-status';
 import type { CustomerEstimate, OrderStatus } from '@/types/database';
 
 interface OrderDetailsPageProps {
@@ -199,6 +201,14 @@ export default async function OrderDetailsPage({ params }: OrderDetailsPageProps
   // The feed starts being useful once the laundry is picked up.
   const showHistory = order.status !== 'pickup_scheduled';
   const events = showHistory ? await getOrderEvents(order.id) : null;
+
+  // Damage the cleaner documents before the wash (addDamageReportAction):
+  // open from pickup until «Start vask», read-only afterwards. Not editable in
+  // «Se som»: the actions run on the real session, so an admin's save would
+  // only fail. Nothing can exist before the pickup, so nothing is read then.
+  const damageOpen = PRE_WASH_STATUSES.includes(order.status);
+  const damageReports = showHistory ? await getDamageReportViews(order.id) : [];
+  const showDamageCard = damageOpen || (damageReports !== null && damageReports.length > 0);
 
   // A completed order is paid out with the month it was completed in.
   const payoutDue = order.completed_at
@@ -381,6 +391,13 @@ export default async function OrderDetailsPage({ params }: OrderDetailsPageProps
 
         {/* The one thing to do now */}
         {step}
+        {showDamageCard && (
+          <DamageReportsCard
+            orderId={order.id}
+            reports={damageReports}
+            editable={damageOpen && !viewer.viewAs}
+          />
+        )}
 
         {order.status === 'out_for_delivery' && (
           <div className="flex items-start gap-2 rounded-2xl bg-cream/70 px-3.5 py-2.5 text-sm text-medium-gray">

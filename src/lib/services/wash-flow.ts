@@ -16,6 +16,7 @@ import {
 } from '@/lib/config/pricing';
 import { WASH_NOTE_MAX_LENGTH } from '@/lib/config/washing';
 import { addOrderEvent } from '@/lib/database/order-events';
+import { getDamageReports } from '@/lib/database/damage-reports';
 import { updateOrderStatusGuarded } from '@/lib/database/orders';
 import {
   sendPriceApprovalRequestEmail,
@@ -180,12 +181,29 @@ export async function submitWashCount(
 /**
  * «Start vask»: guarded `ready_to_wash → in_cleaning`. No e-mail. The caller
  * has already checked that the order belongs to the cleaner (or is an admin).
+ * From here the damage reports are locked; when the order has any, ONE
+ * damage_documented event with their number goes into the order feed. Neither
+ * the read nor the event can fail the wash start.
  */
-export async function startWash(orderId: string): Promise<WashFlowResult> {
+export async function startWash(orderId: string, actor: WashFlowActor): Promise<WashFlowResult> {
   const updated = await updateOrderStatusGuarded(orderId, 'ready_to_wash', 'in_cleaning');
   if (!updated) {
     return { success: false, error: 'Ordren er ikke klar til vask — last siden på nytt' };
   }
+
+  // Only after the guarded write changed a row, so a double tap (the second
+  // write matches no row) never writes a second event. Neither call throws.
+  const reports = await getDamageReports(orderId);
+  if (reports && reports.length > 0) {
+    await addOrderEvent({
+      order_id: orderId,
+      type: 'damage_documented',
+      actor_role: actor.role,
+      actor_user_id: actor.userId,
+      data: { count: reports.length },
+    });
+  }
+
   return { success: true };
 }
 

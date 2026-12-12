@@ -35,6 +35,17 @@ vi.mock('@/lib/services/customer-emails', () => ({
   sendDeliveryDateChangedEmail: vi.fn(),
 }));
 vi.mock('@/lib/database/order-events', () => ({ addOrderEvent: vi.fn() }));
+vi.mock('@/lib/database/damage-reports', () => ({
+  getDamageReports: vi.fn(),
+  createDamageReport: vi.fn(),
+  deleteDamageReport: vi.fn(),
+}));
+vi.mock('@/lib/storage/damage-photos', () => ({
+  damagePhotoPath: (orderId: string, reportId: string) => `${orderId}/${reportId}.jpg`,
+  uploadDamagePhoto: vi.fn(),
+  removeDamagePhoto: vi.fn(),
+}));
+vi.mock('@/lib/utils/rate-limit', () => ({ isRateLimited: vi.fn() }));
 
 import { findAvailableCleaner, getCleanerByUserId } from '@/lib/database/cleaners';
 import {
@@ -54,7 +65,16 @@ import { sendToAdmins } from '@/lib/email/admin-mail';
 import { startDrying, startIroning, startWash, submitWashCount } from '@/lib/services/wash-flow';
 import { returnOrderUnwashed } from '@/lib/services/price-approval';
 import {
+  createDamageReport,
+  deleteDamageReport,
+  getDamageReports,
+} from '@/lib/database/damage-reports';
+import { removeDamagePhoto, uploadDamagePhoto } from '@/lib/storage/damage-photos';
+import { isRateLimited } from '@/lib/utils/rate-limit';
+import {
+  addDamageReportAction,
   declineCleanerOrder,
+  deleteDamageReportAction,
   markOrderPickedUpAction,
   markOrderDeliveredAction,
   markOrderReadyForDelivery,
@@ -349,7 +369,7 @@ describe('startWashAction', () => {
 
     expect(result).toEqual({ success: true });
     expect(getOrderByIdAndCleanerId).toHaveBeenCalledWith('ord-1', 'cl-1');
-    expect(startWash).toHaveBeenCalledWith('ord-1');
+    expect(startWash).toHaveBeenCalledWith('ord-1', { role: 'cleaner', userId: 'user-1' });
   });
 
   it('passes a refusal from the service through', async () => {
@@ -760,5 +780,163 @@ describe('declineCleanerOrder', () => {
     expect(findAvailableCleaner).not.toHaveBeenCalled();
     expect(sendCleanerNewOrderEmail).not.toHaveBeenCalled();
     expect(sendAdminOrderUnassignedEmail).not.toHaveBeenCalled();
+  });
+});
+
+describe('addDamageReportAction', () => {
+  const REPORT_ID = '0b7c1d2e-3f40-4a5b-8c6d-7e8f9a0b1c2d';
+  const INPUT = { reportId: REPORT_ID, imageBase64: '/9j/4AAA', note: '  Hull i ermet  ' };
+
+  beforeEach(() => {
+    m(getOrderByIdAndCleanerId).mockResolvedValue({ id: 'ord-1', status: 'picked_up' });
+    m(isRateLimited).mockResolvedValue(false);
+    m(getDamageReports).mockResolvedValue([]);
+    m(uploadDamagePhoto).mockResolvedValue(true);
+    m(createDamageReport).mockResolvedValue('created');
+  });
+
+  it("stores the photo under the order's folder and the report with the trimmed note", async () => {
+    const result = await addDamageReportAction('ord-1', INPUT);
+
+    expect(result).toEqual({ success: true });
+    expect(getOrderByIdAndCleanerId).toHaveBeenCalledWith('ord-1', 'cl-1');
+    expect(uploadDamagePhoto).toHaveBeenCalledWith(`ord-1/${REPORT_ID}.jpg`, '/9j/4AAA');
+    expect(createDamageReport).toHaveBeenCalledWith({
+      id: REPORT_ID,
+      order_id: 'ord-1',
+      photo_path: `ord-1/${REPORT_ID}.jpg`,
+      note: 'Hull i ermet',
+    });
+    expect(addOrderEvent).not.toHaveBeenCalled();
+  });
+
+  it('stores an empty note as null', async () => {
+    await addDamageReportAction('ord-1', { ...INPUT, note: '   ' });
+
+    expect(createDamageReport).toHaveBeenCalledWith(expect.objectContaining({ note: null }));
+  });
+
+  it('is allowed in every status before the wash and refused once it has started', async () => {
+    for (const status of ['awaiting_price_approval', 'price_declined', 'ready_to_wash']) {
+      m(getOrderByIdAndCleanerId).mockResolvedValue({ id: 'ord-1', status });
+      expect((await addDamageReportAction('ord-1', INPUT)).success).toBe(true);
+    }
+
+    m(uploadDamagePhoto).mockClear();
+    for (const status of ['pickup_scheduled', 'in_cleaning', 'in_drying', 'in_ironing', 'ready_for_delivery', 'completed']) {
+      m(getOrderByIdAndCleanerId).mockResolvedValue({ id: 'ord-1', status });
+      expect((await addDamageReportAction('ord-1', INPUT)).success).toBe(false);
+    }
+    expect(uploadDamagePhoto).not.toHaveBeenCalled();
+  });
+
+  it("rejects another cleaner's order", async () => {
+    m(getOrderByIdAndCleanerId).mockResolvedValue(null);
+
+    expect((await addDamageReportAction('ord-1', INPUT)).success).toBe(false);
+    expect(uploadDamagePhoto).not.toHaveBeenCalled();
+  });
+
+  it('rejects a report id that is not a UUID and a note that is too long', async () => {
+    expect(
+      (await addDamageReportAction('ord-1', { ...INPUT, reportId: '../../other-order' })).success
+    ).toBe(false);
+    expect(
+      (await addDamageReportAction('ord-1', { ...INPUT, note: 'a'.repeat(501) })).success
+    ).toBe(false);
+    expect(uploadDamagePhoto).not.toHaveBeenCalled();
+  });
+
+  it('rejects a rate-limited caller', async () => {
+    m(isRateLimited).mockResolvedValue(true);
+
+    expect((await addDamageReportAction('ord-1', INPUT)).success).toBe(false);
+    expect(uploadDamagePhoto).not.toHaveBeenCalled();
+  });
+
+  it('refuses the eleventh report and when the reports cannot be read', async () => {
+    m(getDamageReports).mockResolvedValue(Array.from({ length: 10 }, (_, i) => ({ id: `rep-${i}` })));
+    expect((await addDamageReportAction('ord-1', INPUT)).success).toBe(false);
+
+    m(getDamageReports).mockResolvedValue(null);
+    expect((await addDamageReportAction('ord-1', INPUT)).success).toBe(false);
+
+    expect(uploadDamagePhoto).not.toHaveBeenCalled();
+  });
+
+  it('treats a report that is already stored as a success without storing it again', async () => {
+    m(getDamageReports).mockResolvedValue([{ id: REPORT_ID }]);
+
+    expect(await addDamageReportAction('ord-1', INPUT)).toEqual({ success: true });
+    expect(uploadDamagePhoto).not.toHaveBeenCalled();
+    expect(createDamageReport).not.toHaveBeenCalled();
+  });
+
+  it('reports a failed upload and stores no report', async () => {
+    m(uploadDamagePhoto).mockResolvedValue(false);
+
+    expect((await addDamageReportAction('ord-1', INPUT)).success).toBe(false);
+    expect(createDamageReport).not.toHaveBeenCalled();
+  });
+
+  it('removes the photo again when the report could not be stored', async () => {
+    m(createDamageReport).mockResolvedValue('error');
+
+    expect((await addDamageReportAction('ord-1', INPUT)).success).toBe(false);
+    expect(removeDamagePhoto).toHaveBeenCalledWith(`ord-1/${REPORT_ID}.jpg`);
+  });
+
+  it('treats a raced double insert as a success and keeps the photo', async () => {
+    m(createDamageReport).mockResolvedValue('duplicate');
+
+    expect(await addDamageReportAction('ord-1', INPUT)).toEqual({ success: true });
+    expect(removeDamagePhoto).not.toHaveBeenCalled();
+  });
+});
+
+describe('deleteDamageReportAction', () => {
+  const REPORT = { id: 'rep-1', order_id: 'ord-1', photo_path: 'ord-1/rep-1.jpg', note: null };
+
+  beforeEach(() => {
+    m(getOrderByIdAndCleanerId).mockResolvedValue({ id: 'ord-1', status: 'ready_to_wash' });
+    m(getDamageReports).mockResolvedValue([REPORT]);
+    m(deleteDamageReport).mockResolvedValue(true);
+  });
+
+  it('deletes the report and then its photo', async () => {
+    const result = await deleteDamageReportAction('ord-1', 'rep-1');
+
+    expect(result).toEqual({ success: true });
+    expect(deleteDamageReport).toHaveBeenCalledWith('rep-1', 'ord-1');
+    expect(removeDamagePhoto).toHaveBeenCalledWith('ord-1/rep-1.jpg');
+  });
+
+  it('refuses once the wash has started', async () => {
+    m(getOrderByIdAndCleanerId).mockResolvedValue({ id: 'ord-1', status: 'in_cleaning' });
+
+    expect((await deleteDamageReportAction('ord-1', 'rep-1')).success).toBe(false);
+    expect(deleteDamageReport).not.toHaveBeenCalled();
+  });
+
+  it("rejects another cleaner's order", async () => {
+    m(getOrderByIdAndCleanerId).mockResolvedValue(null);
+
+    expect((await deleteDamageReportAction('ord-1', 'rep-1')).success).toBe(false);
+    expect(deleteDamageReport).not.toHaveBeenCalled();
+  });
+
+  it('treats a report that is not on this order as already removed', async () => {
+    expect(await deleteDamageReportAction('ord-1', 'rep-from-another-order')).toEqual({ success: true });
+    expect(deleteDamageReport).not.toHaveBeenCalled();
+    expect(removeDamagePhoto).not.toHaveBeenCalled();
+  });
+
+  it('keeps the photo when the row could not be deleted, and fails when the reports cannot be read', async () => {
+    m(deleteDamageReport).mockResolvedValue(false);
+    expect((await deleteDamageReportAction('ord-1', 'rep-1')).success).toBe(false);
+    expect(removeDamagePhoto).not.toHaveBeenCalled();
+
+    m(getDamageReports).mockResolvedValue(null);
+    expect((await deleteDamageReportAction('ord-1', 'rep-1')).success).toBe(false);
   });
 });

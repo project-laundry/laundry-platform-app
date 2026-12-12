@@ -302,10 +302,10 @@ export async function adminSubmitWashCountAction(
 
 /** Admin fallback when the cleaner forgot to tap «Start vask» (ready_to_wash → in_cleaning). */
 export async function adminStartWashAction(orderId: string): Promise<AdminLogisticsResult> {
-  const { error: authError } = await assertRole(['admin']);
-  if (authError) return { success: false, error: authError };
+  const { auth, error: authError } = await assertRole(['admin']);
+  if (authError || !auth) return { success: false, error: authError ?? 'Ikke autentisert' };
 
-  const result = await startWash(orderId);
+  const result = await startWash(orderId, { role: 'admin', userId: auth.authUserId });
   if (!result.success) {
     return { success: false, error: result.error };
   }

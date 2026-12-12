@@ -373,6 +373,17 @@ export interface CleanerEquipmentCheck {
   rejection_reason: string | null;
 }
 
+/** One damaged piece the cleaner documented before the wash (order_damage_reports). */
+export interface OrderDamageReport {
+  id: string;
+  order_id: string;
+  /** Path in the private bucket order-damage-photos: <order id>/<report id>.jpg */
+  photo_path: string;
+  /** The cleaner's note; null when none was written. */
+  note: string | null;
+  created_at: string;
+}
+
 /**
  * Locked promo snapshot stored in orders.promo and payment_agreements.provider_metadata.promo.
  * Discount terms are captured at checkout so the deal survives even if the code is later

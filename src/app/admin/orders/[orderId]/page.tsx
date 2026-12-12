@@ -4,6 +4,8 @@ import { getAdminOrderById } from '@/lib/database/orders';
 import { getPaymentsByOrderId } from '@/lib/database/payments';
 import { getOrderEvents } from '@/lib/database/order-events';
 import { OrderTimeline } from '@/components/orders/OrderTimeline';
+import { getDamageReportViews } from '@/lib/database/damage-reports';
+import { DamageReportList } from '@/components/orders/DamageReportList';
 import { getAvailableCleanersForCity } from '@/lib/database/cleaners';
 import { StatusBadge } from '@/components/dashboard/StatusBadge';
 import {
@@ -59,9 +61,10 @@ export default async function AdminOrderDetailPage({
     notFound();
   }
 
-  const [payments, events] = await Promise.all([
+  const [payments, events, damageReports] = await Promise.all([
     getPaymentsByOrderId(order.id),
     getOrderEvents(order.id),
+    getDamageReportViews(order.id),
   ]);
   // «Belast på nytt»: the charge failed (at creation or later at Vipps) and
   // nothing replaced it. Same rule as retryChargeAction, which re-checks it.
@@ -349,6 +352,21 @@ export default async function AdminOrderDetailPage({
           )}
         </dl>
       </div>
+
+      {(damageReports === null || damageReports.length > 0) && (
+        <div className={`mt-4 ${cardClass}`}>
+          <h2 className="text-sm font-medium uppercase tracking-[0.18em] text-sea-green">
+            Skader dokumentert før vask
+          </h2>
+          <div className="mt-3">
+            {damageReports === null ? (
+              <p className="text-sm text-red-700">Kunne ikke hente skadene. Last siden på nytt.</p>
+            ) : (
+              <DamageReportList reports={damageReports} />
+            )}
+          </div>
+        </div>
+      )}
 
       <div className={`mt-4 ${cardClass}`}>
         <h2 className="text-sm font-medium uppercase tracking-[0.18em] text-sea-green">

@@ -28,7 +28,23 @@ import { sendAdminOrderUnassignedEmail, sendCleanerNewOrderEmail } from '@/lib/s
 import { todayInOslo } from '@/lib/utils/date';
 import { addOrderEvent } from '@/lib/database/order-events';
 import { deliveryEstimateError } from '@/lib/config/order-timing';
-import { DELIVERY_DATE_EDITABLE_STATUSES } from '@/lib/utils/order-status';
+import { DELIVERY_DATE_EDITABLE_STATUSES, PRE_WASH_STATUSES } from '@/lib/utils/order-status';
+import {
+  DAMAGE_REPORTS_MAX_PER_ORDER,
+  damageNote,
+  damageNoteError,
+} from '@/lib/config/damage-reports';
+import {
+  createDamageReport,
+  deleteDamageReport,
+  getDamageReports,
+} from '@/lib/database/damage-reports';
+import {
+  damagePhotoPath,
+  removeDamagePhoto,
+  uploadDamagePhoto,
+} from '@/lib/storage/damage-photos';
+import { isRateLimited } from '@/lib/utils/rate-limit';
 
 export type { OrderWithCustomer };
 
@@ -137,7 +153,7 @@ export async function startWashAction(
     return { success: false, error: loaded.error };
   }
 
-  const result = await startWash(orderId);
+  const result = await startWash(orderId, { role: 'cleaner', userId: loaded.userId });
   if (!result.success) {
     return { success: false, error: result.error };
   }
@@ -352,6 +368,125 @@ export async function updateDeliveryDateAction(
     data: { from: previousDate, to: date },
   });
   await sendDeliveryDateChangedEmail(orderId, { previousDate, newDate: date }, event?.id ?? null);
+
+  revalidateOrder(orderId);
+  return { success: true };
+}
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const DAMAGE_LOCKED_ERROR =
+  'Skader kan bare registreres fra tøyet er hentet til vasken starter';
+
+/**
+ * The cleaner documents one damaged piece before the wash: a photo and an
+ * optional note. Allowed on the cleaner's own order while it is in
+ * PRE_WASH_STATUSES (picked up, wash not started). `reportId` is a UUID the
+ * browser makes up; the photo lands at <order id>/<report id>.jpg in the
+ * private bucket order-damage-photos — the path is built here, never taken
+ * from the browser. At most DAMAGE_REPORTS_MAX_PER_ORDER reports per order.
+ * A second call with the same reportId (double tap) is a success and stores
+ * nothing twice. No event and no e-mail: the order feed gets its line when
+ * the wash starts (startWash in lib/services/wash-flow.ts).
+ */
+export async function addDamageReportAction(
+  orderId: string,
+  input: { reportId: string; imageBase64: string; note: string }
+): Promise<{ success: boolean; error?: string }> {
+  const loaded = await loadCleanerOrder(orderId);
+  if (loaded.error !== null) {
+    return { success: false, error: loaded.error };
+  }
+  const { order, userId } = loaded;
+
+  if (!PRE_WASH_STATUSES.includes(order.status)) {
+    return { success: false, error: DAMAGE_LOCKED_ERROR };
+  }
+
+  // Server actions are public endpoints: never trust the argument's shape.
+  const reportId = typeof input?.reportId === 'string' ? input.reportId : '';
+  if (!UUID_PATTERN.test(reportId)) {
+    return { success: false, error: 'Noe gikk galt. Last siden på nytt og prøv igjen.' };
+  }
+  const noteError = damageNoteError(input?.note);
+  if (noteError) {
+    return { success: false, error: noteError };
+  }
+
+  if (await isRateLimited('damage-photo', userId, { limit: 40, windowSeconds: 600 })) {
+    return { success: false, error: 'For mange opplastinger. Vent noen minutter og prøv igjen.' };
+  }
+
+  const existing = await getDamageReports(order.id);
+  if (existing === null) {
+    return { success: false, error: 'Kunne ikke lagre skaden. Prøv igjen.' };
+  }
+  if (existing.some((report) => report.id === reportId)) {
+    // Double tap: this report is already stored.
+    return { success: true };
+  }
+  if (existing.length >= DAMAGE_REPORTS_MAX_PER_ORDER) {
+    return {
+      success: false,
+      error: `Du kan registrere maks ${DAMAGE_REPORTS_MAX_PER_ORDER} skader på én ordre. Kontakt NooraCare hvis det er flere.`,
+    };
+  }
+
+  const path = damagePhotoPath(order.id, reportId);
+  if (!(await uploadDamagePhoto(path, input?.imageBase64))) {
+    return { success: false, error: 'Kunne ikke lagre bildet. Prøv igjen.' };
+  }
+
+  const created = await createDamageReport({
+    id: reportId,
+    order_id: order.id,
+    photo_path: path,
+    note: damageNote(input?.note),
+  });
+  if (created === 'error') {
+    // Do not leave a photo no report points to. Never throws.
+    await removeDamagePhoto(path);
+    return { success: false, error: 'Kunne ikke lagre skaden. Prøv igjen.' };
+  }
+  // 'duplicate' = two taps raced past the check above — a success.
+
+  revalidateOrder(orderId);
+  return { success: true };
+}
+
+/**
+ * The cleaner removes one of the order's damage reports — only while the
+ * order is in PRE_WASH_STATUSES; once the wash has started the reports are
+ * locked. A report that is already gone is a success. The photo is deleted
+ * after the row (best effort).
+ */
+export async function deleteDamageReportAction(
+  orderId: string,
+  reportId: string
+): Promise<{ success: boolean; error?: string }> {
+  const loaded = await loadCleanerOrder(orderId);
+  if (loaded.error !== null) {
+    return { success: false, error: loaded.error };
+  }
+  const { order } = loaded;
+
+  if (!PRE_WASH_STATUSES.includes(order.status)) {
+    return { success: false, error: DAMAGE_LOCKED_ERROR };
+  }
+
+  const reports = await getDamageReports(order.id);
+  if (reports === null) {
+    return { success: false, error: 'Kunne ikke fjerne skaden. Prøv igjen.' };
+  }
+  // The report is looked up among THIS order's reports, so an id from another
+  // order is simply not found.
+  const report = reports.find((item) => item.id === reportId);
+  if (report) {
+    if (!(await deleteDamageReport(report.id, order.id))) {
+      return { success: false, error: 'Kunne ikke fjerne skaden. Prøv igjen.' };
+    }
+    await removeDamagePhoto(report.photo_path);
+  }
 
   revalidateOrder(orderId);
   return { success: true };
