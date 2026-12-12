@@ -14,6 +14,7 @@ import { sendPriceApprovalRequestEmail, sendWashCountedEmail } from '@/lib/servi
 import { MAX_WASH_LOADS_PER_ORDER } from '@/lib/config/pricing';
 import { WASH_NOTE_MAX_LENGTH } from '@/lib/config/washing';
 import {
+  startDrying,
   startIroning,
   PRICE_ABOVE_ESTIMATE_NOTE_ERROR,
   startWash,
@@ -411,23 +412,51 @@ describe('startWash', () => {
   });
 });
 
+describe('startDrying', () => {
+  it('moves in_cleaning to in_drying in one guarded write', async () => {
+    const result = await startDrying('ord-1');
+
+    expect(result).toEqual({ success: true });
+    expect(updateOrderStatusGuarded).toHaveBeenCalledTimes(1);
+    expect(updateOrderStatusGuarded).toHaveBeenCalledWith('ord-1', 'in_cleaning', 'in_drying');
+  });
+
+  it('reports an order that is not being washed (double tap, lost race)', async () => {
+    m(updateOrderStatusGuarded).mockResolvedValue(null);
+
+    const result = await startDrying('ord-1');
+
+    expect(result).toEqual({
+      success: false,
+      error: 'Tørkingen kan bare startes mens tøyet vaskes — last siden på nytt',
+    });
+  });
+
+  it('writes no event and sends no e-mail', async () => {
+    await startDrying('ord-1');
+
+    expect(addOrderEvent).not.toHaveBeenCalled();
+    expect(sendWashCountedEmail).not.toHaveBeenCalled();
+  });
+});
+
 describe('startIroning', () => {
-  it('moves in_cleaning to in_ironing in one guarded write', async () => {
+  it('moves in_drying to in_ironing in one guarded write', async () => {
     const result = await startIroning('ord-1');
 
     expect(result).toEqual({ success: true });
     expect(updateOrderStatusGuarded).toHaveBeenCalledTimes(1);
-    expect(updateOrderStatusGuarded).toHaveBeenCalledWith('ord-1', 'in_cleaning', 'in_ironing');
+    expect(updateOrderStatusGuarded).toHaveBeenCalledWith('ord-1', 'in_drying', 'in_ironing');
   });
 
-  it('reports an order that is not being washed (double tap, lost race)', async () => {
+  it('reports an order that is not being dried (double tap, lost race)', async () => {
     m(updateOrderStatusGuarded).mockResolvedValue(null);
 
     const result = await startIroning('ord-1');
 
     expect(result).toEqual({
       success: false,
-      error: 'Strykingen kan bare startes mens tøyet vaskes — last siden på nytt',
+      error: 'Strykingen kan bare startes mens tøyet tørkes — last siden på nytt',
     });
   });
 

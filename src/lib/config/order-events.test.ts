@@ -66,6 +66,7 @@ describe('describeOrderEvent — status_changed', () => {
 
     expect(describeOrderEvent(to('picked_up'), 'customer')?.label).toBe('Tøyet er hentet');
     expect(describeOrderEvent(to('in_cleaning'), 'cleaner')?.label).toBe('Vasken er startet');
+    expect(describeOrderEvent(to('in_drying'), 'customer')?.label).toBe('Tørkingen er startet');
     expect(describeOrderEvent(to('in_ironing'), 'customer')?.label).toBe('Strykingen er startet');
     expect(describeOrderEvent(to('ready_for_delivery'), 'admin')?.label).toBe('Tøyet er klart for levering');
     expect(describeOrderEvent(to('out_for_delivery'), 'customer')?.label).toBe('Tøyet er på vei');

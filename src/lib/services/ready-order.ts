@@ -24,7 +24,7 @@ export interface ReadyOrderResult {
 }
 
 /**
- * Guarded `in_cleaning → ready_for_delivery` or `in_ironing → ready_for_delivery`, then the Vipps charge for the
+ * Guarded `in_cleaning`, `in_drying` or `in_ironing` `→ ready_for_delivery`, then the Vipps charge for the
  * locked price, then the "laundry done, payment sent to Vipps" e-mail to the
  * customer. The count and the price must exist first, because the charge
  * fires here. The guarded transition runs before the charge, so a double-tap
@@ -40,11 +40,11 @@ export interface ReadyOrderResult {
  * never throws and is never a reason to fail this call.
  */
 export async function markOrderReadyAndCharge(order: ReadyOrderInput): Promise<ReadyOrderResult> {
-  // in_cleaning or in_ironing. Whether an order with ironing may skip the
-  // ironing phase is the caller's rule: the cleaner may not
+  // in_cleaning, in_drying or in_ironing. Whether an order may skip the
+  // drying or the ironing phase is the caller's rule: the cleaner may not
   // (markOrderReadyForDelivery), the admin fallback may.
   if (!WASHING_STATUSES.includes(order.status)) {
-    return { success: false, error: 'Ordren kan bare gjøres klar mens den vaskes eller strykes' };
+    return { success: false, error: 'Ordren kan bare gjøres klar mens den vaskes, tørkes eller strykes' };
   }
   if (order.wash_loads === 0) {
     return { success: false, error: 'Vaskdetaljer må registreres før ordren kan gjøres klar' };

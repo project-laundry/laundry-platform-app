@@ -33,6 +33,7 @@ const ALL_STATUSES: OrderStatus[] = [
   'price_declined',
   'ready_to_wash',
   'in_cleaning',
+  'in_drying',
   'in_ironing',
   'ready_for_delivery',
   'out_for_delivery',
@@ -79,6 +80,8 @@ describe('wash flow labels', () => {
     expect(getOrderStatusVariant('price_declined')).toBe('warning');
     expect(getOrderStatusVariant('ready_to_wash')).toBe('info');
     expect(getOrderStatusVariant('in_ironing')).toBe('info');
+    expect(getOrderStatusLabel('in_drying')).toBe('Tørkes');
+    expect(getOrderStatusVariant('in_drying')).toBe('info');
   });
 });
 
@@ -91,12 +94,13 @@ describe('ORDER_STATUS_SEQUENCE', () => {
   });
 
   it('keeps every new status after picked_up and before ready_for_delivery', () => {
-    for (const status of ['awaiting_price_approval', 'price_declined', 'ready_to_wash', 'in_ironing'] as const) {
+    for (const status of ['awaiting_price_approval', 'price_declined', 'ready_to_wash', 'in_drying', 'in_ironing'] as const) {
       expect(getOrderStatusStep(status)).toBeGreaterThan(getOrderStatusStep('picked_up'));
       expect(getOrderStatusStep(status)).toBeLessThan(getOrderStatusStep('ready_for_delivery'));
     }
     expect(getOrderStatusStep('ready_to_wash')).toBeLessThan(getOrderStatusStep('in_cleaning'));
-    expect(getOrderStatusStep('in_cleaning')).toBeLessThan(getOrderStatusStep('in_ironing'));
+    expect(getOrderStatusStep('in_cleaning')).toBeLessThan(getOrderStatusStep('in_drying'));
+    expect(getOrderStatusStep('in_drying')).toBeLessThan(getOrderStatusStep('in_ironing'));
   });
 });
 
@@ -109,7 +113,7 @@ describe('status groups', () => {
       'price_declined',
       'ready_to_wash',
     ]);
-    expect(WASHING_STATUSES).toEqual(['in_cleaning', 'in_ironing']);
+    expect(WASHING_STATUSES).toEqual(['in_cleaning', 'in_drying', 'in_ironing']);
     expect(AT_CLEANER_STATUSES).toEqual([...PRE_WASH_STATUSES, ...WASHING_STATUSES]);
     expect(DELIVERY_STATUSES).toEqual(['ready_for_delivery', 'out_for_delivery']);
     expect(CHARGED_STATUSES).toEqual(['ready_for_delivery', 'out_for_delivery', 'completed']);
@@ -117,6 +121,7 @@ describe('status groups', () => {
     expect(ADMIN_PRICEABLE_STATUSES).toEqual([
       'ready_to_wash',
       'in_cleaning',
+      'in_drying',
       'in_ironing',
       'ready_for_delivery',
     ]);
@@ -158,6 +163,7 @@ describe('customer progress bar', () => {
     expect(customerProgressStatus('price_declined')).toBe('picked_up');
     expect(customerProgressStatus('ready_to_wash')).toBe('picked_up');
     expect(customerProgressStatus('in_cleaning')).toBe('in_cleaning');
+    expect(customerProgressStatus('in_drying')).toBe('in_cleaning');
     expect(customerProgressStatus('in_ironing')).toBe('in_cleaning');
     expect(customerProgressStatus('out_for_delivery')).toBe('ready_for_delivery');
     expect(customerProgressStatus('cancelled')).toBeNull();

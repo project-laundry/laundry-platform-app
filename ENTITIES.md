@@ -119,7 +119,7 @@
   - **Validation:** 1900–2100 (DB); onboarding requires ≤ current year
 - `machine_condition` (enum → [CleanerMachineCondition](#cleanermachinecondition), nullable) - Self-reported machine condition
   - **Note:** All four machine fields are `NULL` for profiles created before they were stored (migration `20260916120000`).
-- `has_dryer` (boolean, required) - Whether the cleaner has a tumble dryer
+- `has_dryer` (boolean, required) - Whether the cleaner has a tumble dryer. Adds the dryer task and photo to the equipment check and picks the text of the drying step (`dryingCleanerText` in `lib/config/washing.ts`)
   - **Default:** `false`
   - **Set by:** onboarding step 3 («Har du tørketrommel?») and the cleaner settings page. Adds the dryer task and photo to the equipment check.
 - `machine_photo_path` (text, nullable) - Path in the private storage bucket `cleaner-equipment` of the washing machine photo from onboarding step 3 (`<user id>/registration.jpg`)
@@ -387,6 +387,7 @@
   - `price_declined_at` (timestamp, nullable) - When the customer declined the price with a message
   - `ready_to_wash_at` (timestamp, nullable) - When the wash was counted and priced
   - `in_cleaning_at` (timestamp, nullable) - When the cleaner started the wash
+  - `in_drying_at` (timestamp, nullable) - When the drying started
   - `in_ironing_at` (timestamp, nullable) - When the ironing started (orders with ironing of bedding only)
   - `returned_unwashed` (boolean, default false) - The laundry is delivered back unwashed because the customer declined the price. Set in the same write that moves the order to `ready_for_delivery` with `wash_loads` 0, `total_cost_ore` 0 and `cleaner_payout_ore` 0; such an order is never charged, paid out or evaluated
   - `ready_for_delivery_at` (timestamp, nullable) - When cleaner marked laundry as ready. Each status timestamp is stamped on entry; when a status is entered again the latest entry wins.
@@ -721,7 +722,8 @@
 - `price_declined` - The customer declined the price with a message; the cleaner counts again or returns the laundry unwashed
 - `ready_to_wash` - Counted and priced, the wash is not started
 - `in_cleaning` - Being washed
-- `in_ironing` - Washed, being ironed (orders with ironing of bedding only; entered from `in_cleaning`)
+- `in_drying` - Washed, being dried (every order; entered from `in_cleaning`). The cleaner's instructions depend on `cleaners.has_dryer`
+- `in_ironing` - Dried, being ironed (orders with ironing of bedding only; entered from `in_drying`)
 - `ready_for_delivery` - Laundry cleaned and charged, ready to be delivered
 - `out_for_delivery` - Driver collected from cleaner, en route to customer (driver flow only)
 - `completed` - Clean laundry delivered to customer (final state)

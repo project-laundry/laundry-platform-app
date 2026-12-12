@@ -164,6 +164,7 @@ describe('updateOrderStatusGuarded', () => {
     await updateOrderStatusGuarded('ord-1', 'picked_up', 'awaiting_price_approval');
     await updateOrderStatusGuarded('ord-1', 'awaiting_price_approval', 'price_declined');
     await updateOrderStatusGuarded('ord-1', 'in_cleaning', 'in_ironing');
+    await updateOrderStatusGuarded('ord-1', 'in_cleaning', 'in_drying');
 
     expect(update).toHaveBeenNthCalledWith(1, {
       status: 'awaiting_price_approval',
@@ -176,6 +177,10 @@ describe('updateOrderStatusGuarded', () => {
     expect(update).toHaveBeenNthCalledWith(3, {
       status: 'in_ironing',
       in_ironing_at: expect.any(String),
+    });
+    expect(update).toHaveBeenNthCalledWith(4, {
+      status: 'in_drying',
+      in_drying_at: expect.any(String),
     });
   });
 

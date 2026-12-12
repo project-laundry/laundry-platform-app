@@ -24,6 +24,7 @@ vi.mock('@/lib/services/complete-order', () => ({ completeDeliveredOrder: vi.fn(
 vi.mock('@/lib/services/wash-flow', () => ({
   submitWashCount: vi.fn(),
   startWash: vi.fn(),
+  startDrying: vi.fn(),
   startIroning: vi.fn(),
 }));
 vi.mock('@/lib/services/price-approval', () => ({ returnOrderUnwashed: vi.fn() }));
@@ -50,7 +51,7 @@ import { createChargeForCompletedOrder } from '@/lib/payments/vipps/service';
 import { sendDeliveryDateChangedEmail, sendOrderPickedUpEmail, sendPriceReceiptEmail } from '@/lib/services/customer-emails';
 import { addOrderEvent } from '@/lib/database/order-events';
 import { sendToAdmins } from '@/lib/email/admin-mail';
-import { startIroning, startWash, submitWashCount } from '@/lib/services/wash-flow';
+import { startDrying, startIroning, startWash, submitWashCount } from '@/lib/services/wash-flow';
 import { returnOrderUnwashed } from '@/lib/services/price-approval';
 import {
   declineCleanerOrder,
@@ -58,6 +59,7 @@ import {
   markOrderDeliveredAction,
   markOrderReadyForDelivery,
   returnUnwashedAction,
+  startDryingAction,
   startIroningAction,
   startWashAction,
   submitWashCountAction,
@@ -198,7 +200,7 @@ describe('markOrderReadyForDelivery', () => {
   const PRICED_ORDER = {
     id: 'ord-1',
     order_number: 'NC-1001',
-    status: 'in_cleaning',
+    status: 'in_drying',
     wash_loads: 2,
     total_cost_ore: 50000,
   };
@@ -212,7 +214,7 @@ describe('markOrderReadyForDelivery', () => {
     const result = await markOrderReadyForDelivery('ord-1');
 
     expect(result).toEqual({ success: true });
-    expect(updateOrderStatusGuarded).toHaveBeenCalledWith('ord-1', 'in_cleaning', 'ready_for_delivery');
+    expect(updateOrderStatusGuarded).toHaveBeenCalledWith('ord-1', 'in_drying', 'ready_for_delivery');
     expect(createChargeForCompletedOrder).toHaveBeenCalledWith('ord-1', 50000, 'NooraCare vask #NC-1001');
     expect(sendPriceReceiptEmail).toHaveBeenCalledWith('ord-1', 'pay-1');
   });
@@ -223,7 +225,7 @@ describe('markOrderReadyForDelivery', () => {
     const result = await markOrderReadyForDelivery('ord-1');
 
     expect(result).toEqual({ success: true, chargeFailed: true });
-    expect(updateOrderStatusGuarded).toHaveBeenCalledWith('ord-1', 'in_cleaning', 'ready_for_delivery');
+    expect(updateOrderStatusGuarded).toHaveBeenCalledWith('ord-1', 'in_drying', 'ready_for_delivery');
   });
 
   it('skips the charge for a 0-total order', async () => {
@@ -235,7 +237,21 @@ describe('markOrderReadyForDelivery', () => {
     expect(createChargeForCompletedOrder).not.toHaveBeenCalled();
   });
 
-  it('refuses an order with ironing that is still being washed, without writing or charging', async () => {
+  it('refuses an order that is still being washed, without writing or charging', async () => {
+    m(getOrderByIdAndCleanerId).mockResolvedValue({ ...PRICED_ORDER, status: 'in_cleaning' });
+
+    const result = await markOrderReadyForDelivery('ord-1');
+
+    expect(result).toEqual({
+      success: false,
+      error: 'Tøyet skal tørkes først — start tørkingen før du markerer tøyet som klart',
+    });
+    expect(updateOrderStatusGuarded).not.toHaveBeenCalled();
+    expect(createChargeForCompletedOrder).not.toHaveBeenCalled();
+    expect(sendPriceReceiptEmail).not.toHaveBeenCalled();
+  });
+
+  it('refuses an order with ironing that is still being dried, without writing or charging', async () => {
     m(getOrderByIdAndCleanerId).mockResolvedValue({ ...PRICED_ORDER, needs_ironing: true });
 
     const result = await markOrderReadyForDelivery('ord-1');
@@ -354,11 +370,58 @@ describe('startWashAction', () => {
   });
 });
 
+describe('startDryingAction', () => {
+  beforeEach(() => {
+    m(getOrderByIdAndCleanerId).mockResolvedValue({ id: 'ord-1', status: 'in_cleaning' });
+    m(startDrying).mockResolvedValue({ success: true });
+  });
+
+  it("starts the drying of the cleaner's own order", async () => {
+    const result = await startDryingAction('ord-1');
+
+    expect(result).toEqual({ success: true });
+    expect(getOrderByIdAndCleanerId).toHaveBeenCalledWith('ord-1', 'cl-1');
+    expect(startDrying).toHaveBeenCalledWith('ord-1');
+  });
+
+  it('passes a refusal from the service through', async () => {
+    m(startDrying).mockResolvedValue({
+      success: false,
+      error: 'Tørkingen kan bare startes mens tøyet vaskes — last siden på nytt',
+    });
+
+    const result = await startDryingAction('ord-1');
+
+    expect(result).toEqual({
+      success: false,
+      error: 'Tørkingen kan bare startes mens tøyet vaskes — last siden på nytt',
+    });
+  });
+
+  it("rejects another cleaner's order", async () => {
+    m(getOrderByIdAndCleanerId).mockResolvedValue(null);
+
+    const result = await startDryingAction('ord-1');
+
+    expect(result).toEqual({ success: false, error: 'Ordre ikke funnet eller ikke tildelt deg' });
+    expect(startDrying).not.toHaveBeenCalled();
+  });
+
+  it('rejects when not logged in', async () => {
+    getUser.mockResolvedValue({ data: { user: null } });
+
+    const result = await startDryingAction('ord-1');
+
+    expect(result).toEqual({ success: false, error: 'Ikke autentisert' });
+    expect(startDrying).not.toHaveBeenCalled();
+  });
+});
+
 describe('startIroningAction', () => {
   beforeEach(() => {
     m(getOrderByIdAndCleanerId).mockResolvedValue({
       id: 'ord-1',
-      status: 'in_cleaning',
+      status: 'in_drying',
       needs_ironing: true,
     });
     m(startIroning).mockResolvedValue({ success: true });
@@ -375,7 +438,7 @@ describe('startIroningAction', () => {
   it('refuses an order without ironing', async () => {
     m(getOrderByIdAndCleanerId).mockResolvedValue({
       id: 'ord-1',
-      status: 'in_cleaning',
+      status: 'in_drying',
       needs_ironing: false,
     });
 
@@ -388,14 +451,14 @@ describe('startIroningAction', () => {
   it('passes a refusal from the service through', async () => {
     m(startIroning).mockResolvedValue({
       success: false,
-      error: 'Strykingen kan bare startes mens tøyet vaskes — last siden på nytt',
+      error: 'Strykingen kan bare startes mens tøyet tørkes — last siden på nytt',
     });
 
     const result = await startIroningAction('ord-1');
 
     expect(result).toEqual({
       success: false,
-      error: 'Strykingen kan bare startes mens tøyet vaskes — last siden på nytt',
+      error: 'Strykingen kan bare startes mens tøyet tørkes — last siden på nytt',
     });
   });
 
@@ -525,7 +588,7 @@ describe('updateDeliveryDateAction', () => {
     );
   });
 
-  it.each(['picked_up', 'ready_to_wash', 'in_ironing', 'ready_for_delivery'])(
+  it.each(['picked_up', 'ready_to_wash', 'in_drying', 'in_ironing', 'ready_for_delivery'])(
     'is allowed while the order is %s',
     async (status) => {
       m(getOrderByIdAndCleanerId).mockResolvedValue({ ...WASHING_ORDER, status });

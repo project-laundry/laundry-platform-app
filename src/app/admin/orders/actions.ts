@@ -676,7 +676,7 @@ export async function overrideOrderPriceAction(
 }
 
 // =============================================================================
-// MARK READY (exit for an order stuck in in_cleaning or in_ironing)
+// MARK READY (exit for an order stuck in in_cleaning, in_drying or in_ironing)
 // =============================================================================
 
 export interface AdminMarkReadyResult {
@@ -688,8 +688,8 @@ export interface AdminMarkReadyResult {
 /**
  * Admin fallback when the cleaner never marks the order ready: same guarded
  * transition and Vipps charge as the cleaner's «Tøyet er klart til levering»
- * (lib/services/ready-order.ts). Works from in_cleaning and from in_ironing;
- * from in_cleaning it skips the ironing phase of an order with ironing — the
+ * (lib/services/ready-order.ts). Works from in_cleaning, in_drying and
+ * in_ironing; it skips the phases that are left (drying, ironing) — the
  * cleaner's own button cannot. Requires a count and a price — an order that
  * reached in_cleaning has both. A failed charge still succeeds (the order is
  * ready); the page then shows «Belast på nytt».

@@ -14,7 +14,13 @@ import {
 } from '@/lib/database/orders';
 import { completeDeliveredOrder } from '@/lib/services/complete-order';
 import { markOrderReadyAndCharge } from '@/lib/services/ready-order';
-import { startIroning, startWash, submitWashCount, type WashCountInput } from '@/lib/services/wash-flow';
+import {
+  startDrying,
+  startIroning,
+  startWash,
+  submitWashCount,
+  type WashCountInput,
+} from '@/lib/services/wash-flow';
 import { IRONING_OFFERED } from '@/lib/config/pricing';
 import { returnOrderUnwashed } from '@/lib/services/price-approval';
 import { sendDeliveryDateChangedEmail, sendOrderPickedUpEmail } from '@/lib/services/customer-emails';
@@ -141,6 +147,27 @@ export async function startWashAction(
 }
 
 /**
+ * «Vasken er ferdig – start tørking»: in_cleaning → in_drying (startDrying in
+ * lib/services/wash-flow.ts). Every order passes the drying phase.
+ */
+export async function startDryingAction(
+  orderId: string
+): Promise<{ success: boolean; error?: string }> {
+  const loaded = await loadCleanerOrder(orderId);
+  if (loaded.error !== null) {
+    return { success: false, error: loaded.error };
+  }
+
+  const result = await startDrying(orderId);
+  if (!result.success) {
+    return { success: false, error: result.error };
+  }
+
+  revalidateOrder(orderId);
+  return { success: true };
+}
+
+/**
  * «Lever tilbake uvasket» — the cleaner's second exit after the customer
  * declined the price with a message (the first is counting again with
  * submitWashCountAction). Only from price_declined: while the price still
@@ -176,9 +203,9 @@ export async function returnUnwashedAction(
 }
 
 /**
- * «Vasken er ferdig – start stryking»: in_cleaning → in_ironing (startIroning
+ * «Tørkingen er ferdig – start stryking»: in_drying → in_ironing (startIroning
  * in lib/services/wash-flow.ts). Only for an order with ironing — an order
- * without it goes straight from in_cleaning to ready (markOrderReadyForDelivery).
+ * without it goes from in_drying to ready (markOrderReadyForDelivery).
  */
 export async function startIroningAction(
   orderId: string
@@ -206,7 +233,8 @@ export async function startIroningAction(
  * price that was locked at the count. The transition, its guards and the
  * charge live in lib/services/ready-order.ts (shared with the admin fallback
  * adminMarkReadyAction).
- * An order with ironing can only be marked ready from in_ironing.
+ * An order without ironing is marked ready from in_drying, an order with
+ * ironing from in_ironing.
  */
 export async function markOrderReadyForDelivery(
   orderId: string
@@ -216,10 +244,20 @@ export async function markOrderReadyForDelivery(
     return { success: false, error: loaded.error };
   }
 
-  // An order with ironing must pass the ironing phase: the cleaner first taps
-  // «Vasken er ferdig – start stryking» (startIroningAction). Only the admin
-  // fallback (adminMarkReadyAction) may skip it.
-  if (IRONING_OFFERED && loaded.order.needs_ironing && loaded.order.status === 'in_cleaning') {
+  // Every order must pass the drying phase: the cleaner first taps «Vasken er
+  // ferdig – start tørking» (startDryingAction). Only the admin fallback
+  // (adminMarkReadyAction) may skip it.
+  if (loaded.order.status === 'in_cleaning') {
+    return {
+      success: false,
+      error: 'Tøyet skal tørkes først — start tørkingen før du markerer tøyet som klart',
+    };
+  }
+
+  // An order with ironing must pass the ironing phase too: «Tørkingen er
+  // ferdig – start stryking» (startIroningAction). Only the admin fallback
+  // may skip it.
+  if (IRONING_OFFERED && loaded.order.needs_ironing && loaded.order.status === 'in_drying') {
     return {
       success: false,
       error: 'Sengetøyet skal strykes først — start strykingen før du markerer tøyet som klart',

@@ -25,6 +25,7 @@ const AT_CLEANER_NEXT: Partial<Record<OrderStatus, string>> = {
   price_declined: 'Kunden avslo prisen',
   ready_to_wash: 'Klar til vask',
   in_cleaning: 'Vaskes',
+  in_drying: 'Tørkes',
   in_ironing: 'Strykes',
 };
 

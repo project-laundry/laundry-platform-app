@@ -50,6 +50,7 @@ const ORDER: OrderForCustomerEmail = {
   price_declined_at: null,
   ready_to_wash_at: null,
   in_cleaning_at: null,
+  in_drying_at: null,
   in_ironing_at: null,
   ready_for_delivery_at: null,
   out_for_delivery_at: null,

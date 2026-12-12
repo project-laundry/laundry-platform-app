@@ -40,6 +40,16 @@ describe('markOrderReadyAndCharge', () => {
     expect(sendPriceReceiptEmail).toHaveBeenCalledWith('ord-1', 'pay-1');
   });
 
+  it('marks an order that is being dried ready, guarded on in_drying, and charges it', async () => {
+    const result = await markOrderReadyAndCharge({ ...PRICED_ORDER, status: 'in_drying' });
+
+    expect(result).toEqual({ success: true });
+    expect(updateOrderStatusGuarded).toHaveBeenCalledTimes(1);
+    expect(updateOrderStatusGuarded).toHaveBeenCalledWith('ord-1', 'in_drying', 'ready_for_delivery');
+    expect(createChargeForCompletedOrder).toHaveBeenCalledWith('ord-1', 50000, 'NooraCare vask #NC-1001');
+    expect(sendPriceReceiptEmail).toHaveBeenCalledWith('ord-1', 'pay-1');
+  });
+
   it('marks an order that is being ironed ready, guarded on in_ironing, and charges it', async () => {
     const result = await markOrderReadyAndCharge({ ...PRICED_ORDER, status: 'in_ironing' });
 
@@ -91,13 +101,13 @@ describe('markOrderReadyAndCharge', () => {
     expect(sendPriceReceiptEmail).toHaveBeenCalledWith('ord-1', null);
   });
 
-  it('rejects an order that is neither being washed nor ironed, without writing or charging', async () => {
+  it('rejects an order that is not being washed, dried or ironed, without writing or charging', async () => {
     for (const status of ['picked_up', 'ready_to_wash', 'ready_for_delivery', 'completed'] as const) {
       const result = await markOrderReadyAndCharge({ ...PRICED_ORDER, status });
 
       expect(result).toEqual({
         success: false,
-        error: 'Ordren kan bare gjøres klar mens den vaskes eller strykes',
+        error: 'Ordren kan bare gjøres klar mens den vaskes, tørkes eller strykes',
       });
     }
     expect(updateOrderStatusGuarded).not.toHaveBeenCalled();

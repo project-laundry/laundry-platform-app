@@ -14,6 +14,7 @@ type LogisticsStatus =
   | 'pickup_scheduled'
   | 'ready_to_wash'
   | 'in_cleaning'
+  | 'in_drying'
   | 'in_ironing'
   | 'ready_for_delivery';
 
@@ -21,6 +22,7 @@ const LABELS: Record<LogisticsStatus, string> = {
   pickup_scheduled: 'Marker som hentet',
   ready_to_wash: 'Start vask',
   in_cleaning: 'Marker som klar',
+  in_drying: 'Marker som klar',
   in_ironing: 'Marker som klar',
   ready_for_delivery: 'Marker som levert',
 };
@@ -40,9 +42,9 @@ export function AdminLogisticsControl({
 }: {
   orderId: string;
   status: LogisticsStatus;
-  /** wash_loads > 0 and total_cost_ore set — only consulted for in_cleaning and in_ironing. */
+  /** wash_loads > 0 and total_cost_ore set — only consulted for in_cleaning, in_drying and in_ironing. */
   priced: boolean;
-  /** total_cost_ore — shown in the confirm label for in_cleaning and in_ironing. */
+  /** total_cost_ore — shown in the confirm label for in_cleaning, in_drying and in_ironing. */
   amountOre: number | null;
 }) {
   const [confirming, setConfirming] = useState(false);
@@ -51,9 +53,9 @@ export function AdminLogisticsControl({
   const [isPending, startTransition] = useTransition();
 
   const label = LABELS[status];
-  // «Marker som klar» works while the order is washed or ironed; from
-  // in_cleaning it skips the ironing phase of an order with ironing.
-  const isReadyStep = status === 'in_cleaning' || status === 'in_ironing';
+  // «Marker som klar» works while the order is washed, dried or ironed; it
+  // skips whatever phases are left (drying, and ironing of an order with ironing).
+  const isReadyStep = status === 'in_cleaning' || status === 'in_drying' || status === 'in_ironing';
   const blocked = isReadyStep && !priced;
   const confirmLabel =
     isReadyStep && amountOre !== null && amountOre > 0

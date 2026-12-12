@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { READY_CHECKLIST, startWashChecklist } from './washing';
+import { READY_CHECKLIST, dryingCleanerText, startWashChecklist } from './washing';
 
 describe('startWashChecklist', () => {
   it('has five items when the customer wrote no wash instructions', () => {
@@ -37,5 +37,19 @@ describe('READY_CHECKLIST', () => {
       'Tøyet er pent brettet og ligger i kundens egen pose',
       'Antall poser stemmer med det som ble hentet',
     ]);
+  });
+});
+
+describe('dryingCleanerText', () => {
+  it('tells a cleaner with a tumble dryer to use it', () => {
+    expect(dryingCleanerText(true)).toBe(
+      'Tørk tøyet i tørketrommelen på lav varme. Sjekk vaskelappen – plagg som ikke tåler trommel, henges til tørk. Hold hver pose for seg.'
+    );
+  });
+
+  it('tells a cleaner without a tumble dryer to hang the laundry', () => {
+    expect(dryingCleanerText(false)).toBe(
+      'Heng tøyet til tørk innendørs på et rent og tørt sted, uten røyk, matos eller kjæledyr. Hold hver pose for seg. Tøyet skal være helt tørt før du pakker det.'
+    );
   });
 });
