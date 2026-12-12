@@ -16,9 +16,14 @@ import {
 } from 'lucide-react';
 import { requireViewer } from '@/lib/auth/view-as';
 import { getCleanerByUserId } from '@/lib/database/cleaners';
-import { getOrdersByCleanerId, getCompletedOrdersByCleanerId } from '@/lib/database/orders';
+import {
+  getAvailableOrdersForCleaner,
+  getCompletedOrdersByCleanerId,
+  getOrdersByCleanerId,
+} from '@/lib/database/orders';
 import { LogoutButton } from '@/components/ui/LogoutButton';
 import { CleanerOrderList } from './components/CleanerOrderList';
+import { AvailableOrderList } from './components/AvailableOrderList';
 import { todayInOslo } from '@/lib/utils/date';
 import { formatKrExact } from '@/lib/config/pricing';
 import { monthLabel, payoutDueDate, summarizeCleanerMonth } from '@/lib/utils/payout';
@@ -82,6 +87,14 @@ export default async function CleanerDashboardPage() {
   const equipmentStatus = latestChecks
     ? equipmentCheckStatus(cleaner, latestChecks.get(cleaner.id) ?? null)
     : null;
+  // «Ledige oppdrag» is shown to a cleaner who may take one right now — the
+  // same three rules as acceptOrderAction (canCleanerTakeNewOrders). Null =
+  // the read failed.
+  const canTakeOrders =
+    isApproved && cleaner.is_accepting_orders && equipmentStatus?.state === 'valid';
+  const availableOrders = canTakeOrders
+    ? await getAvailableOrdersForCleaner(cleaner.id, cleaner.base_city)
+    : [];
   const today = todayInOslo();
   const currentMonth = today.slice(0, 7);
   const monthSummary = summarizeCleanerMonth(historyOrders, currentMonth);
@@ -196,7 +209,7 @@ export default async function CleanerDashboardPage() {
                 Kontoen din er deaktivert
               </h2>
               <p className="max-w-md text-medium-gray">
-                Du får ingen nye oppdrag før kontoen er aktivert igjen. Ta kontakt med oss for mer
+                Du kan ikke ta nye oppdrag før kontoen er aktivert igjen. Ta kontakt med oss for mer
                 informasjon.
               </p>
               <ContactDetails />
@@ -205,7 +218,7 @@ export default async function CleanerDashboardPage() {
 
           {isApproved && (
             <>
-              {/* No valid equipment check = no new orders. Shown above the work so it cannot be missed. */}
+              {/* No valid equipment check = no «Ledige oppdrag». Shown above the work so it cannot be missed. */}
               {equipmentStatus && equipmentStatus.state !== 'valid' && (
                 <Link
                   href={EQUIPMENT_CHECK_PATH}
@@ -216,7 +229,7 @@ export default async function CleanerDashboardPage() {
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className="block font-medium text-amber-900">
-                      Du får ingen nye oppdrag
+                      Du kan ikke ta nye oppdrag
                     </span>
                     <span className="block text-sm text-amber-800">
                       {equipmentStatus.state === 'rejected'
@@ -240,6 +253,17 @@ export default async function CleanerDashboardPage() {
                   address: `${cleaner.base_street}, ${cleaner.base_postal_code} ${cleaner.base_city}`,
                 }}
               />
+
+              {/* Orders nobody has taken yet — below the cleaner's own work. */}
+              {canTakeOrders && (
+                <div className="mt-6">
+                  <AvailableOrderList
+                    orders={availableOrders}
+                    city={cleaner.base_city}
+                    viewOnly={viewer.viewAs}
+                  />
+                </div>
+              )}
 
               {/* This month's income in one line; the rest lives on its own page. */}
               <Link

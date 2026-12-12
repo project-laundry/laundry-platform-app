@@ -18,6 +18,7 @@ import { DryingStep } from './DryingStep';
 import { IroningStep } from './IroningStep';
 import { DeliverStep } from './DeliverStep';
 import { DeliveryDateRow } from './DeliveryDateRow';
+import { estimateSummary } from '../estimate-summary';
 import { DamageReportsCard } from './DamageReportsCard';
 import { getDamageReportViews } from '@/lib/database/damage-reports';
 import type { OrderDoor } from './step-ui';
@@ -25,7 +26,6 @@ import {
   IRONING_OFFERED,
   formatKr,
   formatKrExact,
-  isIroningGroupOffered,
 } from '@/lib/config/pricing';
 import { monthKeyInOslo, monthLabel, payoutDueDate } from '@/lib/utils/payout';
 import { getPickupTimeRangeLabel } from '@/lib/config/pickup-times';
@@ -35,7 +35,7 @@ import { buildSingleDestinationUrl } from '@/lib/utils/route';
 import { todayInOslo } from '@/lib/utils/date';
 import { deliveryEstimateRange } from '@/lib/config/order-timing';
 import { DELIVERY_DATE_EDITABLE_STATUSES, PRE_WASH_STATUSES } from '@/lib/utils/order-status';
-import type { CustomerEstimate, OrderStatus } from '@/types/database';
+import type { OrderStatus } from '@/types/database';
 
 interface OrderDetailsPageProps {
   params: Promise<{ orderId: string }>;
@@ -43,7 +43,7 @@ interface OrderDetailsPageProps {
 
 // Status display configuration — badge tints per brandbook §4.
 const STATUS_CONFIG: Record<OrderStatus, { label: string; className: string }> = {
-  pending_assignment: { label: 'Venter på tildeling', className: 'bg-amber-50 text-amber-800' },
+  pending_assignment: { label: 'Venter på renser', className: 'bg-amber-50 text-amber-800' },
   pickup_scheduled: { label: 'Skal hentes', className: 'bg-nordic-blue/10 text-nordic-blue' },
   picked_up: { label: 'Hentet', className: 'bg-nordic-blue/10 text-nordic-blue' },
   awaiting_price_approval: { label: 'Venter på kunden', className: 'bg-amber-50 text-amber-800' },
@@ -87,23 +87,6 @@ function formatDate(dateStr: string): string {
     day: 'numeric',
     month: 'short',
   });
-}
-
-/** '3 poser klær, 1 sett sengetøy' — what the customer said at checkout. */
-function estimateSummary(estimate: CustomerEstimate): string {
-  const parts: string[] = [];
-  if (estimate.bags > 0) parts.push(`${estimate.bags} ${estimate.bags === 1 ? 'pose' : 'poser'} klær`);
-  if (estimate.bedding_sets > 0) parts.push(`${estimate.bedding_sets} sett sengetøy`);
-  if (isIroningGroupOffered('everyday') && estimate.iron_everyday_items > 0) {
-    parts.push(`${estimate.iron_everyday_items} vanlige plagg til stryking`);
-  }
-  if (isIroningGroupOffered('shirts_dresses') && estimate.iron_formal_items > 0) {
-    parts.push(`${estimate.iron_formal_items} skjorter/kjoler til stryking`);
-  }
-  if (isIroningGroupOffered('bedding') && estimate.iron_bedding && estimate.bedding_sets > 0) {
-    parts.push('stryking av sengetøy');
-  }
-  return parts.join(', ');
 }
 
 /** One label/value line in the «Om ordren» card. */

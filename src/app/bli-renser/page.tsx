@@ -44,15 +44,15 @@ const GET_STARTED = [
   },
   {
     title: 'Bli godkjent',
-    text: 'Vi går gjennom søknaden innen 1–2 virkedager. Når du er godkjent, får du oppdrag i dashbordet.',
+    text: 'Vi går gjennom søknaden innen 1–2 virkedager. Når du er godkjent, ser du ledige oppdrag i dashbordet.',
   },
 ];
 
 const HOW = [
   {
     icon: ClipboardList,
-    title: 'Du får et oppdrag',
-    text: 'Vi kobler deg til kunder i ditt område. Oppdraget dukker opp i dashbordet ditt.',
+    title: 'Du velger et oppdrag',
+    text: 'Nye oppdrag i byen din dukker opp i dashbordet, og du får en e-post. Du tar de oppdragene som passer deg – den første renseren som tar et oppdrag, får det.',
   },
   {
     icon: Truck,

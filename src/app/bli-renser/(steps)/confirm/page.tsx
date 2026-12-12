@@ -9,7 +9,6 @@ import { CleanerFlowSection, CleanerFlowShell } from '@/components/cleaner-flow/
 import { FormCheckbox } from '@/components/forms/FormCheckbox';
 import {
   experienceLevelLabel,
-  formatActiveDays,
   machineConditionLabel,
 } from '@/lib/config/cleaner-options';
 import { createCleanerProfileAction } from '../../actions';
@@ -132,10 +131,6 @@ function ConfirmForm() {
             label="Erfaring"
             value={cleanerData.experienceLevel ? experienceLevelLabel(cleanerData.experienceLevel) : ''}
           />
-          <SummaryRow
-            label="Dager"
-            value={cleanerData.weeklySchedule ? formatActiveDays(cleanerData.weeklySchedule) : ''}
-          />
         </SummaryGroup>
       </section>
 
@@ -206,7 +201,7 @@ function ConfirmForm() {
           </li>
           <li className="flex items-start">
             <span className="mr-2 text-sea-green">•</span>
-            Når du er godkjent, får du oppdrag i dashbordet.
+            Når du er godkjent, ser du ledige oppdrag i dashbordet.
           </li>
         </ul>
       </CleanerFlowSection>

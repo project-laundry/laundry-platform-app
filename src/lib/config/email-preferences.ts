@@ -6,6 +6,7 @@
 export type CustomerEmailKind =
   | 'order_confirmation'
   | 'cleaner_confirmed'
+  | 'cleaner_withdrew'
   | 'pickup_reminder'
   | 'picked_up'
   | 'wash_counted'
@@ -30,7 +31,8 @@ export interface CustomerEmailKindInfo {
 /** In the order a customer meets them. */
 export const CUSTOMER_EMAIL_KINDS: CustomerEmailKindInfo[] = [
   { id: 'order_confirmation', label: 'Bestillingsbekreftelse', description: 'Når du har bestilt.', optional: false },
-  { id: 'cleaner_confirmed', label: 'Renseren din er på plass', description: 'Når en renser er tildelt en bestilling som ventet.', optional: true },
+  { id: 'cleaner_confirmed', label: 'Renseren din er på plass', description: 'Når en renser har tatt bestillingen din.', optional: true },
+  { id: 'cleaner_withdrew', label: 'Renseren kan ikke ta oppdraget', description: 'Hvis renseren må gi fra seg bestillingen din før henting.', optional: false },
   { id: 'pickup_reminder', label: 'Påminnelse om henting', description: 'Kvelden før vi henter.', optional: true },
   { id: 'picked_up', label: 'Tøyet er hentet', description: 'Når renseren har hentet tøyet.', optional: true },
   { id: 'wash_counted', label: 'Vasken er talt opp', description: 'Når renseren har talt opp vasken og satt prisen.', optional: false },

@@ -643,11 +643,11 @@ describe('sendPickupRescheduledEmail', () => {
   it('sends old → new, keyed on the row version that was changed', async () => {
     m(getOrderForCustomerEmail).mockResolvedValue(MOVED);
 
-    await sendPickupRescheduledEmail('ord-1', BEFORE, 'customer');
+    await sendPickupRescheduledEmail('ord-1', BEFORE);
 
     expect(buildPickupRescheduledEmail).toHaveBeenCalledWith(
       MOVED,
-      { previousPickupDate: '2026-10-24', changedBy: 'customer' },
+      { previousPickupDate: '2026-10-24' },
       { appUrl: 'https://nooracare.no' }
     );
     expect(sendEmail).toHaveBeenCalledWith(
@@ -661,8 +661,8 @@ describe('sendPickupRescheduledEmail', () => {
   it('gives a later change of the same order its own key, so A → B → A → B is never swallowed', async () => {
     m(getOrderForCustomerEmail).mockResolvedValue(MOVED);
 
-    await sendPickupRescheduledEmail('ord-1', BEFORE, 'customer');
-    await sendPickupRescheduledEmail('ord-1', { ...BEFORE, updated_at: '2026-10-20T11:30:00+00:00' }, 'customer');
+    await sendPickupRescheduledEmail('ord-1', BEFORE);
+    await sendPickupRescheduledEmail('ord-1', { ...BEFORE, updated_at: '2026-10-20T11:30:00+00:00' });
 
     const keys = m(sendEmail).mock.calls.map(([message]) => message.idempotencyKey);
     expect(keys).toEqual([
@@ -671,22 +671,10 @@ describe('sendPickupRescheduledEmail', () => {
     ]);
   });
 
-  it('passes changedBy "admin" through to the builder', async () => {
-    m(getOrderForCustomerEmail).mockResolvedValue(MOVED);
-
-    await sendPickupRescheduledEmail('ord-1', BEFORE, 'admin');
-
-    expect(buildPickupRescheduledEmail).toHaveBeenCalledWith(
-      MOVED,
-      { previousPickupDate: '2026-10-24', changedBy: 'admin' },
-      { appUrl: 'https://nooracare.no' }
-    );
-  });
-
   it('sends nothing when the same date was saved again', async () => {
     m(getOrderForCustomerEmail).mockResolvedValue({ ...ORDER, scheduled_date: '2026-10-24' });
 
-    await sendPickupRescheduledEmail('ord-1', BEFORE, 'customer');
+    await sendPickupRescheduledEmail('ord-1', BEFORE);
 
     expect(buildPickupRescheduledEmail).not.toHaveBeenCalled();
     expect(sendEmail).not.toHaveBeenCalled();
@@ -695,7 +683,7 @@ describe('sendPickupRescheduledEmail', () => {
   it('sends nothing when the order is not found', async () => {
     m(getOrderForCustomerEmail).mockResolvedValue(null);
 
-    await sendPickupRescheduledEmail('ord-x', BEFORE, 'customer');
+    await sendPickupRescheduledEmail('ord-x', BEFORE);
 
     expect(sendEmail).not.toHaveBeenCalled();
   });
@@ -703,7 +691,7 @@ describe('sendPickupRescheduledEmail', () => {
   it('never throws when the database helper rejects', async () => {
     m(getOrderForCustomerEmail).mockRejectedValue(new Error('db down'));
 
-    await expect(sendPickupRescheduledEmail('ord-1', BEFORE, 'customer')).resolves.toBeUndefined();
+    await expect(sendPickupRescheduledEmail('ord-1', BEFORE)).resolves.toBeUndefined();
   });
 });
 

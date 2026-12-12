@@ -22,15 +22,6 @@ export interface TestCleaner {
     business_address: string | null;
     bank_account: string;
     experience_level: 'beginner' | 'experienced' | 'expert' | 'professional';
-    weekly_schedule: {
-      mon: boolean;
-      tue: boolean;
-      wed: boolean;
-      thu: boolean;
-      fri: boolean;
-      sat: boolean;
-      sun: boolean;
-    };
   };
 }
 
@@ -111,19 +102,6 @@ function generateBankAccount(): string {
   return String(randomNumber(10000000000, 99999999999));
 }
 
-function generateWeeklySchedule() {
-  const randomDays = () => Math.random() > 0.3;
-  return {
-    mon: randomDays(),
-    tue: randomDays(),
-    wed: randomDays(),
-    thu: randomDays(),
-    fri: randomDays(),
-    sat: Math.random() > 0.5,
-    sun: Math.random() > 0.7,
-  };
-}
-
 /**
  * Every address a seed script invents: Resend's test inbox, which accepts
  * every message. Never use invented domains (@test.no, @example.com) — mail
@@ -194,7 +172,6 @@ export function generateRandomCleaner(
       business_address: isIndividual ? null : fullAddress + `, ${streetData.postal} ${city}`,
       bank_account: generateBankAccount(),
       experience_level: experienceLevel,
-      weekly_schedule: generateWeeklySchedule(),
     },
   };
 }

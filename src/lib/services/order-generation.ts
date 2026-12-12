@@ -35,14 +35,16 @@ export function buildOrderData(
   params: BuildOrderParams
 ): CreateOrderData {
   const address = orderDefaults.initial_address;
-  const cleanerId = orderDefaults.default_cleaner_id;
 
   return {
     customer_id: params.customerId,
     subscription_id: params.subscriptionId ?? null,
     payment_agreement_id: params.paymentAgreementId ?? null,
-    cleaner_id: cleanerId,
-    status: cleanerId ? 'pickup_scheduled' : 'pending_assignment',
+    // Every order starts without a cleaner: it is listed under «Ledige
+    // oppdrag» for the cleaners in the city and gets its cleaner when one
+    // takes it (acceptOrderAction in app/dashboard/cleaner/actions.ts).
+    cleaner_id: null,
+    status: 'pending_assignment',
     scheduled_date: toISODateString(params.pickupDate),
     delivery_date: toISODateString(params.deliveryDate),
     needs_ironing: IRONING_OFFERED && orderDefaults.default_needs_ironing,

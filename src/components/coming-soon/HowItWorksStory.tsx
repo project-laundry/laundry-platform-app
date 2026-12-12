@@ -338,7 +338,7 @@ export function HowItWorksStory() {
         <Connector />
 
         <Step index={1} title="En renser tar jobben" reverse visual={<CleanerScene />}>
-          <p>En godkjent renser i nærheten får oppdraget og bekrefter. Du ser hvem som tar vare på tøyet ditt.</p>
+          <p>En godkjent renser i nærheten tar oppdraget. Du får beskjed og ser hvem som tar vare på tøyet ditt.</p>
         </Step>
 
         <Connector flip />

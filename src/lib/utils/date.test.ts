@@ -5,7 +5,6 @@ import {
   toISODateString,
   getWeekdayFromDate,
   getNextOccurrenceOfWeekday,
-  isWeekdayInSchedule,
   calculateNextBillingDate,
   todayInOslo,
   tomorrowInOslo,
@@ -82,16 +81,6 @@ describe('getNextOccurrenceOfWeekday', () => {
     expect(getWeekdayFromDate(next)).toBe(startWeekday);
     // exactly 7 days later
     expect(Math.round((next.getTime() - new Date(2026, 5, 10).setHours(0, 0, 0, 0)) / 86_400_000)).toBe(7);
-  });
-});
-
-describe('isWeekdayInSchedule', () => {
-  const schedule = { mon: true, tue: false, wed: true, thu: false, fri: true, sat: false, sun: false };
-
-  it('maps weekday names to schedule flags', () => {
-    expect(isWeekdayInSchedule(schedule, 'monday')).toBe(true);
-    expect(isWeekdayInSchedule(schedule, 'tuesday')).toBe(false);
-    expect(isWeekdayInSchedule(schedule, 'sunday')).toBe(false);
   });
 });
 

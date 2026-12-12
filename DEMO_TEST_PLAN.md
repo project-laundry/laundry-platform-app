@@ -15,7 +15,7 @@ Run this the evening before and again ~1 hour before the demo. Use **staging** (
 | Role | Account | Notes |
 |------|---------|-------|
 | Customer | a **fresh** email you control | Signing up live is part of the demo. Have a second fresh email as backup. |
-| Cleaner | approved, `is_accepting_orders = true`, base city = demo city, weekly schedule includes the pickup weekday | Check in `/admin/cleaners`. If none, run `npm run seed:test-users -- --count=2 --city=Bergen` against staging and activate one. |
+| Cleaner | approved, `is_accepting_orders = true`, base city = demo city, valid equipment check — and remember to tap «Ta oppdraget» as the cleaner after ordering | Check in `/admin/cleaners`. If none, run `npm run seed:test-users -- --count=2 --city=Bergen` against staging and activate one. |
 | Admin | your admin login | |
 
 Keep three browser profiles/windows open (customer, cleaner, admin) so you never log out mid-demo. There is no driver in this version — the cleaner picks up and delivers.
@@ -37,7 +37,7 @@ Keep three browser profiles/windows open (customer, cleaner, admin) so you never
 - [ ] `/orders/confirm`: summary matches. Enter a promo code (create a fresh one in `/admin/promo-codes` for the demo; it can only be redeemed once per customer). Invalid code shows an inline error.
 - [ ] Click pay: redirected to Vipps test, approve in the MT app.
 - [ ] `/orders/success` polls and flips to "active" within ~10 s. If it hangs, the webhook did not arrive: check Vercel logs for `/api/webhooks/vipps/recurring`.
-- [ ] `/dashboard`: no subscription strip, the order listed with status "pickup scheduled", cleaner assigned, delivery shown as "Estimert levering".
+- [ ] `/dashboard`: no subscription strip, the order listed with status «Venter på renser» (no cleaner yet), delivery shown as "Estimert levering".
 - [ ] `/orders/details/[orderId]` shows address, date, estimate and the promo line.
 
 Also test the abandoned checkout once: start checkout, cancel in Vipps. `/orders/success` shows «Betalingen ble avbrutt», the dashboard shows no new order, and a new checkout must succeed afterwards.
@@ -45,7 +45,7 @@ Also test the abandoned checkout once: start checkout, cancel in Vipps. `/orders
 ## 4. Admin view of the new order
 
 - [ ] `/admin` overview counts went up by one order.
-- [ ] `/admin/orders` lists it; detail page shows the assigned cleaner and the promo snapshot.
+- [ ] `/admin/orders` lists it; detail page shows «Venter på renser» until a cleaner has taken it, and the promo snapshot.
 - [ ] Reassign to another cleaner and back (proves the reassignment action works).
 - [ ] `/admin/customers/[id]` shows the new customer and their order, with no «Abonnement» card.
 - [ ] `/admin/payments` has **no** payment yet (price is set by the cleaner).
@@ -54,7 +54,7 @@ Also test the abandoned checkout once: start checkout, cancel in Vipps. `/orders
 
 Log in as the cleaner on `/dashboard/cleaner`.
 
-- [ ] The mission is in the list; `/dashboard/cleaner/[orderId]` opens and shows the customer's address, phone and instructions.
+- [ ] The mission is under «Ledige oppdrag»; tap «Ta oppdraget» → «Ja, ta oppdraget», and then `/dashboard/cleaner/[orderId]` opens and shows the customer's address, phone and instructions.
 - [ ] «Jeg har hentet tøyet» → status `picked_up`.
 - [ ] Customer dashboard reflects the step after refresh.
 - [ ] Admin fallback: «Marker som hentet» on `/admin/orders/[orderId]` does the same for an order still in `pickup_scheduled` (try it on a second order if you have one).
@@ -78,11 +78,10 @@ Still on `/dashboard/cleaner/[orderId]`.
 - [ ] Customer dashboard: completed order in history, **no** new upcoming order (one-time orders do not regenerate). The Vipps agreement shows as stopped in the MT app once the charge is captured (at delivery for a 0 kr order).
 - [ ] Admin overview counts updated.
 
-## 8. Cancellation and reschedule
+## 8. Cancellation
 
-- [ ] On a second, fresh order: `/orders/[orderId]/reschedule` to a later date. Cleaner stays the same, order still shows in the cleaner list.
 - [ ] `/orders/[orderId]/cancel` → confirm. The order is cancelled, no replacement order is generated, and the success page does not mention «abonnement».
-- [ ] Set the pickup date to tomorrow (admin edit) and confirm the cancel link is replaced by the notice with our e-mail address. Set it to today and confirm «Endre dato» disappears and `/orders/[orderId]/reschedule` shows the "contact us" note.
+- [ ] Set the pickup date to tomorrow (admin edit) and confirm the cancel link is replaced by the notice with our e-mail address. Confirm the order page has no «Endre dato» link.
 - [ ] Subscriptions are hidden (`SUBSCRIPTIONS_OFFERED = false`): `/dashboard/subscription` redirects to `/dashboard`.
 
 ## 9. Cleaner onboarding (if you will show it)

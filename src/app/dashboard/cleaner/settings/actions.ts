@@ -8,8 +8,6 @@ import { getCityFromPostalCode, serviceAreaText } from '@/lib/config/postal-code
 import { EXPERIENCE_LEVEL_OPTIONS, MACHINE_CONDITION_OPTIONS } from '@/lib/config/cleaner-options';
 import {
   bankAccountError,
-  hasAnyWeekday,
-  normalizeWeeklySchedule,
   stripNumberFormatting,
   validatePostalCode,
   validateYear,
@@ -18,7 +16,6 @@ import type {
   Cleaner,
   CleanerExperienceLevel,
   CleanerMachineCondition,
-  WeeklySchedule,
 } from '@/types/database';
 
 export interface CleanerSettingsInput {
@@ -33,7 +30,6 @@ export interface CleanerSettingsInput {
   machineCondition: CleanerMachineCondition | '';
   hasDryer: boolean;
   isAcceptingOrders: boolean;
-  weeklySchedule: WeeklySchedule;
 }
 
 export interface UpdateCleanerSettingsResult {
@@ -117,12 +113,6 @@ export async function updateCleanerSettingsAction(
     if (!input.machineCondition || !MACHINE_CONDITIONS.includes(input.machineCondition)) {
       return { success: false, error: 'Velg tilstand' };
     }
-    // Rebuild the schedule key-by-key so extra/missing client keys can't reach
-    // the jsonb column, and require at least one day (same rule as onboarding).
-    const weeklySchedule = normalizeWeeklySchedule(input.weeklySchedule);
-    if (!hasAnyWeekday(weeklySchedule)) {
-      return { success: false, error: 'Velg minst én dag du tar imot henting' };
-    }
 
     const updates: Partial<Cleaner> = {
       display_name: displayName,
@@ -137,7 +127,6 @@ export async function updateCleanerSettingsAction(
       machine_condition: input.machineCondition,
       has_dryer: input.hasDryer === true,
       is_accepting_orders: input.isAcceptingOrders === true,
-      weekly_schedule: weeklySchedule,
     };
 
     const addressChanged =

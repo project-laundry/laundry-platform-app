@@ -3,11 +3,12 @@ import type { OrderForStaffEmail } from '@/lib/database/orders';
 import {
   buildAdminNewCleanerEmail,
   buildAdminNewOrderEmail,
+  buildAdminUnmatchedOrdersEmail,
   buildAdminOrderUnassignedEmail,
   buildCleanerEquipmentCheckRejectedEmail,
   buildCleanerEquipmentCheckReminderEmail,
+  buildCleanerNewMissionEmail,
   buildCleanerNewOrderEmail,
-  buildCleanerOrderMovedEmail,
   buildCleanerPickupRescheduledEmail,
   buildCleanerPriceApprovedEmail,
   buildCleanerPriceDeclinedEmail,
@@ -128,6 +129,40 @@ describe('buildCleanerNewOrderEmail', () => {
   });
 });
 
+describe('buildCleanerNewMissionEmail', () => {
+  it('tells the cleaner where and when, what the customer sends, and links to the list', () => {
+    const { subject, text, html } = buildCleanerNewMissionEmail(
+      UNASSIGNED_ORDER,
+      { cleanerFullName: 'Per Olsen' },
+      OPTIONS
+    );
+
+    expect(subject).toBe('Ledig oppdrag – henting lørdag 24. oktober 2026 (ordre #ABC123)');
+    expect(text).toContain('Hei Per!');
+    expect(text).toContain('Det har kommet et nytt oppdrag i Oslo: ordre #ABC123.');
+    expect(text).toContain(
+      'HENTING\n\nDato: lørdag 24. oktober 2026\nTid: kl. 15:00–18:00\nAdresse: Storgata 1, 0150 Oslo'
+    );
+    expect(text).toContain('KUNDEN HAR OPPGITT\n\nKlær: 2 poser\nSengetøy: 1 sett');
+    expect(text).toContain('Se ledige oppdrag: https://nooracare.no/dashboard/cleaner#ledige-oppdrag');
+    expect(html).toContain('Ledig oppdrag');
+  });
+
+  it('never carries the door instructions, the price estimate or a link to the order page', () => {
+    const { text, html } = buildCleanerNewMissionEmail(
+      UNASSIGNED_ORDER,
+      { cleanerFullName: '' },
+      OPTIONS
+    );
+
+    expect(text).toContain('Hei!');
+    expect(text).not.toContain('Henteinstruksjoner');
+    expect(text).not.toContain('Ring på hos Hansen');
+    expect(text).not.toContain('589');
+    expect(html).not.toContain('/dashboard/cleaner/ord-1');
+  });
+});
+
 describe('buildCleanerPickupRescheduledEmail', () => {
   it('shows the new and the previous date, the time window and the address, and links to the order page', () => {
     const { subject, text, html } = buildCleanerPickupRescheduledEmail(
@@ -143,7 +178,7 @@ describe('buildCleanerPickupRescheduledEmail', () => {
       'HENTING\n\nNy dato: lørdag 24. oktober 2026\nTidligere dato: torsdag 22. oktober 2026\nTid: kl. 15:00–18:00\nAdresse: Storgata 1, 0150 Oslo'
     );
     expect(text).toContain('Henteinstruksjoner: Ring på hos Hansen, 2. etasje');
-    expect(text).toContain('Passer ikke den nye datoen? Avslå oppdraget på oppdragssiden så snart som mulig.');
+    expect(text).toContain('Passer ikke den nye datoen? Gi fra deg oppdraget på oppdragssiden så snart som mulig.');
     expect(text).toContain('Åpne oppdraget: https://nooracare.no/dashboard/cleaner/ord-1');
     expect(text).toContain('post@nooracare.no');
     expect(html).toContain('<h1');
@@ -161,41 +196,6 @@ describe('buildCleanerPickupRescheduledEmail', () => {
     expect(text).not.toContain('Henteinstruksjoner');
     expect(text).not.toContain('589');
     expect(html).not.toContain('589');
-  });
-});
-
-describe('buildCleanerOrderMovedEmail', () => {
-  const DETAILS = {
-    orderNumber: 'ABC123',
-    previousPickupDate: '2026-10-22',
-    cleanerFullName: 'Ola Hansen',
-  };
-
-  it('tells the previous cleaner that the order is no longer theirs', () => {
-    const { subject, text, html } = buildCleanerOrderMovedEmail(DETAILS, OPTIONS);
-
-    expect(subject).toBe('Ordre #ABC123 er ikke lenger ditt oppdrag');
-    expect(text).toContain('Hei Ola!');
-    expect(text).toContain(
-      'Hentedatoen for ordre #ABC123 er endret til en dag som ikke er en av hentedagene dine. Oppdraget er derfor ikke lenger ditt.'
-    );
-    expect(text).toContain('Du skal ikke hente tøyet torsdag 22. oktober 2026, og du trenger ikke gjøre noe.');
-    expect(text).toContain('Åpne oversikten: https://nooracare.no/dashboard/cleaner');
-    expect(html).toContain('Oppdraget er flyttet');
-  });
-
-  it('carries no address and no link to the order page', () => {
-    const { text, html } = buildCleanerOrderMovedEmail(DETAILS, OPTIONS);
-
-    expect(text).not.toContain('Adresse');
-    expect(text).not.toContain('/dashboard/cleaner/');
-    expect(html).not.toContain('/dashboard/cleaner/');
-  });
-
-  it('greets without a name when the name is blank', () => {
-    const { text } = buildCleanerOrderMovedEmail({ ...DETAILS, cleanerFullName: '  ' }, OPTIONS);
-
-    expect(text).toContain('Hei!');
   });
 });
 
@@ -234,20 +234,18 @@ describe('buildAdminOrderUnassignedEmail', () => {
       OPTIONS
     );
 
-    expect(subject).toBe('Ordre #ABC123 venter på tildeling – Oslo, henting lørdag 24. oktober 2026');
-    expect(text).toContain(
-      'Ola Rens avslo oppdraget, og ingen annen renser ble tildelt automatisk. Tildel en renser manuelt.'
-    );
+    expect(subject).toBe('Ordre #ABC123 venter på renser – Oslo, henting lørdag 24. oktober 2026');
+    expect(text).toContain('Ola Rens ga fra seg oppdraget. Det ligger under «Ledige oppdrag» for de andre renserne i byen, og kunden har fått beskjed.');
     expect(text).toContain('By: Oslo');
     expect(text).toContain('Henting: lørdag 24. oktober 2026');
-    expect(text).toContain('Antall rensere som har avslått: 2');
+    expect(text).toContain('Antall rensere som har gitt fra seg oppdraget: 2');
     expect(text).toContain('https://nooracare.no/admin/orders/ord-1');
   });
 
   it('falls back to «Renseren» when the name is blank', () => {
     const { text } = buildAdminOrderUnassignedEmail(UNASSIGNED_ORDER, { declinedByName: '  ' }, OPTIONS);
 
-    expect(text).toContain('Renseren avslo oppdraget');
+    expect(text).toContain('Renseren ga fra seg oppdraget');
   });
 });
 
@@ -394,5 +392,24 @@ describe('buildCleanerEquipmentCheckRejectedEmail', () => {
     expect(email.subject).toBe('Utstyrskontrollen ble ikke godkjent');
     expect(email.text).toContain('Bildet av filteret er uskarpt');
     expect(email.text).toContain('https://nooracare.no/dashboard/cleaner/equipment-check');
+  });
+});
+
+describe('buildAdminUnmatchedOrdersEmail', () => {
+  it('lists every order with its reason and the admin link', () => {
+    const { subject, text } = buildAdminUnmatchedOrdersEmail(
+      [
+        { id: 'ord-1', order_number: 'ABC123', city: 'Bergen', scheduled_date: '2026-10-24', reason: 'today' },
+        { id: 'ord-2', order_number: 'DEF456', city: 'Bergen', scheduled_date: '2026-10-30', reason: 'waited' },
+      ],
+      OPTIONS
+    );
+
+    expect(subject).toBe('2 oppdrag uten renser');
+    expect(text).toContain(
+      '- #ABC123 · Bergen · henting lørdag 24. oktober 2026 · henting i dag\n  https://nooracare.no/admin/orders/ord-1'
+    );
+    expect(text).toContain('- #DEF456 · Bergen · henting fredag 30. oktober 2026 · ventet i over 24 timer');
+    expect(text).toContain('Alle som venter: https://nooracare.no/admin/orders?status=venter');
   });
 });

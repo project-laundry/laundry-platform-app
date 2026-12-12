@@ -2,7 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { createClient } from '@/lib/supabase/server';
-import { findAvailableCleaner, getCleanerByUserId } from '@/lib/database/cleaners';
+import { canCleanerTakeNewOrders, getCleanerByUserId } from '@/lib/database/cleaners';
 import {
   getOrderById,
   declineOrder,
@@ -23,8 +23,13 @@ import {
 } from '@/lib/services/wash-flow';
 import { IRONING_OFFERED } from '@/lib/config/pricing';
 import { returnOrderUnwashed } from '@/lib/services/price-approval';
-import { sendDeliveryDateChangedEmail, sendOrderPickedUpEmail } from '@/lib/services/customer-emails';
-import { sendAdminOrderUnassignedEmail, sendCleanerNewOrderEmail } from '@/lib/services/staff-emails';
+import {
+  sendCleanerConfirmedEmail,
+  sendCleanerWithdrewEmail,
+  sendDeliveryDateChangedEmail,
+  sendOrderPickedUpEmail,
+} from '@/lib/services/customer-emails';
+import { sendAdminOrderUnassignedEmail, sendCleanersNewMissionEmail } from '@/lib/services/staff-emails';
 import { todayInOslo } from '@/lib/utils/date';
 import { addOrderEvent } from '@/lib/database/order-events';
 import { deliveryEstimateError } from '@/lib/config/order-timing';
@@ -71,7 +76,7 @@ async function loadCleanerOrder(
 
   const order = await getOrderByIdAndCleanerId(orderId, cleaner.id);
   if (!order) {
-    return { error: 'Ordre ikke funnet eller ikke tildelt deg' };
+    return { error: 'Ordre ikke funnet eller ikke ditt oppdrag' };
   }
 
   return { error: null, userId: user.id, order };
@@ -492,19 +497,88 @@ export async function deleteDamageReportAction(
   return { success: true };
 }
 
+const ORDER_TAKEN_ERROR = 'Oppdraget er allerede tatt av en annen renser. Last siden på nytt.';
+
 /**
- * Decline an assigned order.
- * Only allowed before the order is started (status: pickup_scheduled).
+ * «Ta oppdraget»: the signed-in cleaner takes an order from «Ledige oppdrag».
+ * Allowed for a cleaner who may take new orders (approved, accepting orders,
+ * valid equipment check — canCleanerTakeNewOrders), for an order that waits
+ * for a cleaner in the cleaner's own city, with a pickup date today or later,
+ * that this cleaner has not given back before.
  *
- * After the decline the order is handed straight to the next available
- * cleaner (the checkout matching, findAvailableCleaner, minus everyone who
- * has declined this order); that cleaner gets the «Nytt oppdrag» e-mail.
- * When nobody matches — or the pickup date is already past, which an admin
- * has to correct first — the order stays pending_assignment and every admin
- * gets «Ordre venter på tildeling». The customer is told nothing in either
- * case: an automatic re-assignment is not a customer event, and the
- * "cleaner confirmed" e-mail is only sent when an ADMIN assigns a
- * pending_assignment order (assignCleanerAction).
+ * The write is guarded (assignCleanerToPendingOrder): when two cleaners tap
+ * at the same time, one write matches the row and the other matches nothing.
+ * Only after the write changed a row: the customer e-mail «Renseren din er
+ * på plass». The cleaner gets no e-mail — they just did it themselves.
+ */
+export async function acceptOrderAction(
+  orderId: string
+): Promise<{ success: boolean; error?: string }> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+
+  if (!user) {
+    return { success: false, error: 'Ikke autentisert' };
+  }
+
+  const cleaner = await getCleanerByUserId(user.id);
+  if (!cleaner) {
+    return { success: false, error: 'Renserprofil ikke funnet' };
+  }
+
+  if (!(await canCleanerTakeNewOrders(cleaner))) {
+    return {
+      success: false,
+      error:
+        'Du kan ikke ta nye oppdrag akkurat nå. Sjekk at utstyrskontrollen er gyldig og at «Tar imot nye oppdrag» er slått på.',
+    };
+  }
+
+  // Server actions are public endpoints: never trust the argument's type.
+  const order = typeof orderId === 'string' ? await getOrderById(orderId) : null;
+  if (!order) {
+    return { success: false, error: 'Ordre ikke funnet' };
+  }
+  if (order.status !== 'pending_assignment' || order.cleaner_id !== null) {
+    return { success: false, error: ORDER_TAKEN_ERROR };
+  }
+  if (order.city.trim().toLowerCase() !== cleaner.base_city.trim().toLowerCase()) {
+    return { success: false, error: 'Oppdraget er ikke i byen din' };
+  }
+  if (order.scheduled_date < todayInOslo()) {
+    return { success: false, error: 'Hentedatoen er passert — oppdraget kan ikke tas' };
+  }
+  if ((order.declined_by_cleaner_ids ?? []).includes(cleaner.id)) {
+    return { success: false, error: 'Du har gitt fra deg dette oppdraget og kan ikke ta det igjen' };
+  }
+
+  // Guarded: null when another cleaner was first, an admin assigned the order
+  // or it was cancelled in the meantime.
+  const updated = await assignCleanerToPendingOrder(order.id, cleaner.id);
+  if (!updated) {
+    return { success: false, error: ORDER_TAKEN_ERROR };
+  }
+
+  // Never throws (lib/services/customer-emails.ts).
+  await sendCleanerConfirmedEmail(order.id, cleaner.display_name);
+
+  revalidateOrder(order.id);
+  return { success: true };
+}
+
+/**
+ * «Kan du ikke ta oppdraget?»: the cleaner gives an order back.
+ * Only allowed before pickup (status: pickup_scheduled).
+ *
+ * The order returns to pending_assignment and is listed under «Ledige
+ * oppdrag» again (the cleaner who gave it back does not see it). Then, all
+ * best effort — none of the three calls throws, and whatever happens the
+ * give-back stands:
+ *   1. the customer is told («Renseren kan ikke ta oppdraget»),
+ *   2. the other cleaners in the city get «Ledig oppdrag» again,
+ *   3. every admin gets «Ordre venter på renser».
  */
 export async function declineCleanerOrder(
   orderId: string
@@ -523,51 +597,25 @@ export async function declineCleanerOrder(
     return { success: false, error: 'Renserprofil ikke funnet' };
   }
 
-  // Check if order is in a state where decline is allowed
   const order = await getOrderById(orderId);
   if (!order) {
     return { success: false, error: 'Ordre ikke funnet' };
   }
 
   if (order.status !== 'pickup_scheduled') {
-    return { success: false, error: 'Du kan bare avslå oppdraget før det er startet' };
+    return { success: false, error: 'Du kan bare gi fra deg oppdraget før tøyet er hentet' };
   }
 
   // Guarded write: null when this cleaner does not hold the order (any more).
   const declined = await declineOrder(orderId, cleaner.id);
 
   if (!declined) {
-    return { success: false, error: 'Kunne ikke avslå oppdraget' };
+    return { success: false, error: 'Kunne ikke gi fra deg oppdraget — last siden på nytt' };
   }
 
-  // The decline is saved. Everything below is best effort: whatever happens,
-  // the cleaner's decline stands and the action answers success.
-  let reassigned = false;
-  try {
-    if (declined.scheduled_date >= todayInOslo()) {
-      const nextCleaner = await findAvailableCleaner(
-        declined.city,
-        new Date(declined.scheduled_date),
-        declined.declined_by_cleaner_ids ?? [cleaner.id]
-      );
-      if (nextCleaner) {
-        // Guarded: null when an admin assigned or someone cancelled the order
-        // in the meantime — then there is nothing left for us to do.
-        const updated = await assignCleanerToPendingOrder(orderId, nextCleaner.id);
-        reassigned = updated !== null;
-      }
-    }
-  } catch (error) {
-    console.error(`[declineCleanerOrder] Automatic re-assignment of order ${orderId} failed:`, error);
-  }
-
-  // Neither e-mail throws (lib/services/staff-emails.ts). The admin alert
-  // re-checks that the order is still pending_assignment before sending.
-  if (reassigned) {
-    await sendCleanerNewOrderEmail(orderId);
-  } else {
-    await sendAdminOrderUnassignedEmail(orderId, cleaner.display_name);
-  }
+  await sendCleanerWithdrewEmail(orderId);
+  await sendCleanersNewMissionEmail(orderId);
+  await sendAdminOrderUnassignedEmail(orderId, cleaner.display_name);
 
   revalidatePath('/dashboard/cleaner');
   return { success: true };

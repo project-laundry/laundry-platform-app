@@ -75,16 +75,6 @@ export interface Customer {
   deleted_at: string | null;
 }
 
-export interface WeeklySchedule {
-  mon: boolean;
-  tue: boolean;
-  wed: boolean;
-  thu: boolean;
-  fri: boolean;
-  sat: boolean;
-  sun: boolean;
-}
-
 export interface Cleaner {
   id: string;
   user_id: string;
@@ -115,7 +105,6 @@ export interface Cleaner {
   has_dryer: boolean;
   // Storage path of the washing machine photo from onboarding (null for profiles created before it was stored)
   machine_photo_path: string | null;
-  weekly_schedule: WeeklySchedule;
   is_accepting_orders: boolean;
   created_at: string;
   updated_at: string;
@@ -200,7 +189,6 @@ export interface SubscriptionOrderDefaults {
   delivery_instructions?: string;
   location_city: 'Bergen' | 'Oslo';
   default_needs_ironing: boolean;
-  default_cleaner_id: string | null;
   first_pickup_date: string; // ISO date string (YYYY-MM-DD) - replaces recurring_weekday
   // Customer's checkout selection, stamped onto every generated order.
   // Optional: subscriptions created before the estimate flow lack it.

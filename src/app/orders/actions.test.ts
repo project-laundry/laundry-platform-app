@@ -19,10 +19,6 @@ vi.mock('@/lib/database/payment-agreements', () => ({
   getPaymentAgreementByProviderId: vi.fn(),
   getPaymentAgreementsByCustomerId: vi.fn(),
 }));
-vi.mock('@/lib/database/cleaners', () => ({
-  findAvailableCleaner: vi.fn(),
-  getAvailableWeekdaysForCity: vi.fn(),
-}));
 vi.mock('@/lib/payments/vipps/service', () => ({
   createVippsAgreement: vi.fn(),
   cancelVippsAgreement: vi.fn(),
@@ -42,9 +38,7 @@ vi.mock('@/lib/database/orders', () => ({
 vi.mock('@/lib/services/order-generation', () => ({ checkAndGenerateNextOrders: vi.fn() }));
 vi.mock('@/lib/services/customer-emails', () => ({
   sendOrderCancelledEmail: vi.fn(),
-  sendPickupRescheduledEmail: vi.fn(),
 }));
-vi.mock('@/lib/services/staff-emails', () => ({ sendCleanerPickupRescheduledEmails: vi.fn() }));
 vi.mock('@/lib/services/price-approval', () => ({ approvePrice: vi.fn(), declinePrice: vi.fn() }));
 vi.mock('@/app/dashboard/subscription/actions', () => ({ cancelSubscriptionAction: vi.fn() }));
 
@@ -72,13 +66,11 @@ import { TERMS_VERSION } from '@/lib/config/terms';
 import { validatePromoCode } from '@/lib/database/promo-codes';
 import { createSubscription, getActiveSubscriptionByCustomerId, getSubscriptionById } from '@/lib/database/subscriptions';
 import { createPaymentAgreement, getPaymentAgreementByProviderId, getPaymentAgreementsByCustomerId } from '@/lib/database/payment-agreements';
-import { findAvailableCleaner, getAvailableWeekdaysForCity } from '@/lib/database/cleaners';
 import { createVippsAgreement, stopVippsAgreementForOneTimeOrder } from '@/lib/payments/vipps/service';
 import { createVippsRecurringClient } from '@/lib/payments/vipps/recurring-client';
 import { isVippsForceAcceptAllowed, pickVippsTestPhone } from '@/lib/payments/vipps/config';
 import { cancelSubscriptionAction } from '@/app/dashboard/subscription/actions';
-import { sendOrderCancelledEmail, sendPickupRescheduledEmail } from '@/lib/services/customer-emails';
-import { sendCleanerPickupRescheduledEmails } from '@/lib/services/staff-emails';
+import { sendOrderCancelledEmail } from '@/lib/services/customer-emails';
 import { approvePrice, declinePrice } from '@/lib/services/price-approval';
 import { todayInOslo, tomorrowInOslo } from '@/lib/utils/date';
 import {
@@ -92,7 +84,6 @@ import {
   updateOrderDeliveryAction,
   updateOrderAddressAction,
   cancelOrderAction,
-  updateOrderPickupDateAction,
   approvePriceAction,
   declinePriceAction,
   type CreateSubscriptionInput,
@@ -108,7 +99,6 @@ const PROMO = {
   max_discount_ore: null,
 };
 
-const ALL_PICKUP_WEEKDAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
 
 /** A pickup date the checkout validation accepts: a few days from now. */
 const PICKUP_DATE = new Date(Date.now() + 5 * 86_400_000).toISOString().slice(0, 10);
@@ -141,8 +131,6 @@ function happyPathMocks() {
   getUser.mockResolvedValue({ data: { user: { id: 'user-1' } } });
   m(getCustomerByUserId).mockResolvedValue({ id: 'cust-1' });
   m(getActiveSubscriptionByCustomerId).mockResolvedValue(null);
-  m(getAvailableWeekdaysForCity).mockResolvedValue([...ALL_PICKUP_WEEKDAYS]);
-  m(findAvailableCleaner).mockResolvedValue({ id: 'cleaner-1', display_name: 'Kari' });
   m(createVippsAgreement).mockResolvedValue({
     agreementId: 'agr-1',
     vippsConfirmationUrl: 'https://vipps.example/redirect',
@@ -202,16 +190,6 @@ describe('createSubscriptionAction — address and date validation', () => {
     expect(result.displayError).toBeTruthy();
     expect(createVippsAgreement).not.toHaveBeenCalled();
     expect(createPaymentAgreement).not.toHaveBeenCalled();
-  });
-
-  it('rejects a weekday no cleaner in the city works', async () => {
-    happyPathMocks();
-    m(getAvailableWeekdaysForCity).mockResolvedValue([]);
-
-    const result = await createSubscriptionAction(baseInput);
-
-    expect(result.error).toBe('No cleaner available on pickup weekday');
-    expect(createVippsAgreement).not.toHaveBeenCalled();
   });
 
   it('stores the trimmed street', async () => {
@@ -424,7 +402,6 @@ describe('createSubscriptionAction — recurring orders', () => {
         payment_agreement_id: 'pa-1',
         order_defaults: expect.objectContaining({
           first_pickup_date: PICKUP_DATE,
-          default_cleaner_id: 'cleaner-1',
           // Ironing isn't offered yet: the 3 formal items are dropped
           default_needs_ironing: false,
           customer_estimate: expect.objectContaining({
@@ -437,6 +414,8 @@ describe('createSubscriptionAction — recurring orders', () => {
         }),
       })
     );
+    // No cleaner is chosen at checkout: the order goes to «Ledige oppdrag».
+    expect(m(createSubscription).mock.calls[0][0].order_defaults).not.toHaveProperty('default_cleaner_id');
     expect(result).toEqual({ redirectUrl: 'https://vipps.example/redirect', agreementId: 'agr-1' });
   });
 
@@ -966,224 +945,6 @@ describe('updateOrderSelectionAction', () => {
 
     const result = await updateOrderSelectionAction('order-1', selection);
     expect(result).toEqual({ success: false, error: 'Vi klarte ikke å lagre endringen. Prøv igjen.' });
-  });
-});
-
-describe('updateOrderPickupDateAction', () => {
-  const eqMock = vi.fn();
-  const updateMock = vi.fn(() => ({ eq: eqMock }));
-
-  const ALL_WEEKDAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'] as const;
-  const WORKS_EVERY_DAY = { mon: true, tue: true, wed: true, thu: true, fri: true, sat: true, sun: true };
-  const WORKS_NEVER = { mon: false, tue: false, wed: false, thu: false, fri: false, sat: false, sun: false };
-
-  // Dates relative to today (Norwegian calendar): the action compares against
-  // the real clock (pickup-day cutoff, earliest date, 60 days ahead).
-  const plusDays = (isoDate: string, days: number) =>
-    new Date(Date.parse(isoDate) + days * 86_400_000).toISOString().slice(0, 10);
-  const OLD_DATE = plusDays(todayInOslo(), 5);
-  const NEW_DATE = plusDays(todayInOslo(), 7);
-  const NEW_DELIVERY_DATE = plusDays(NEW_DATE, 2);
-
-  /** Authenticated customer owning a pickup_scheduled order with an assigned cleaner. */
-  function withScheduledOrder(
-    weeklySchedule = WORKS_EVERY_DAY,
-    status = 'pickup_scheduled',
-    scheduledDate = OLD_DATE
-  ) {
-    getUser.mockResolvedValue({ data: { user: { id: 'user-1' } } });
-    m(getCustomerByUserId).mockResolvedValue({ id: 'cust-1' });
-    m(getOrderWithDetailsByIdAndCustomerId).mockResolvedValue({
-      id: 'order-1',
-      status,
-      scheduled_date: scheduledDate,
-      updated_at: '2029-12-01T10:00:00+00:00',
-      city: 'Bergen',
-      cleaner_id: 'cleaner-1',
-      cleaner: { id: 'cleaner-1', display_name: 'Kari', weekly_schedule: weeklySchedule },
-    });
-    m(getAvailableWeekdaysForCity).mockResolvedValue([...ALL_WEEKDAYS]);
-    eqMock.mockResolvedValue({ error: null });
-    m(createAdminClient).mockReturnValue({ from: vi.fn(() => ({ update: updateMock })) });
-  }
-
-  it('rejects rescheduling after pickup', async () => {
-    withScheduledOrder(WORKS_EVERY_DAY, 'picked_up');
-
-    const result = await updateOrderPickupDateAction('order-1', NEW_DATE);
-
-    expect(result).toEqual({ success: false, error: 'Kan ikke endre hentedato etter at ordren er hentet' });
-    expect(updateMock).not.toHaveBeenCalled();
-    expect(sendPickupRescheduledEmail).not.toHaveBeenCalled();
-    expect(sendCleanerPickupRescheduledEmails).not.toHaveBeenCalled();
-  });
-
-  it('refuses on the pickup day itself and tells the customer to contact us', async () => {
-    withScheduledOrder(WORKS_EVERY_DAY, 'pickup_scheduled', todayInOslo());
-
-    const result = await updateOrderPickupDateAction('order-1', NEW_DATE);
-
-    expect(result).toEqual({
-      success: false,
-      error:
-        'Du kan ikke lenger endre hentedatoen selv. Det er mulig til og med dagen før hentedagen. Ta kontakt med oss på post@nooracare.no, så hjelper vi deg.',
-    });
-    expect(updateMock).not.toHaveBeenCalled();
-    expect(sendPickupRescheduledEmail).not.toHaveBeenCalled();
-    expect(sendCleanerPickupRescheduledEmails).not.toHaveBeenCalled();
-  });
-
-  it('refuses when the pickup day is already past', async () => {
-    withScheduledOrder(WORKS_EVERY_DAY, 'pending_assignment', plusDays(todayInOslo(), -1));
-
-    const result = await updateOrderPickupDateAction('order-1', NEW_DATE);
-
-    expect(result.success).toBe(false);
-    expect(result.error).toContain('Du kan ikke lenger endre hentedatoen selv.');
-    expect(updateMock).not.toHaveBeenCalled();
-  });
-
-  it('still allows a change the day before the pickup day', async () => {
-    withScheduledOrder(WORKS_EVERY_DAY, 'pickup_scheduled', tomorrowInOslo());
-
-    const result = await updateOrderPickupDateAction('order-1', NEW_DATE);
-
-    expect(result.success).toBe(true);
-    expect(updateMock).toHaveBeenCalled();
-  });
-
-  it('rejects a new date more than 60 days ahead (same limit as checkout)', async () => {
-    withScheduledOrder();
-
-    const result = await updateOrderPickupDateAction('order-1', plusDays(todayInOslo(), 61));
-
-    expect(result).toEqual({
-      success: false,
-      error: 'Hentedatoen kan ikke være mer enn 60 dager frem i tid.',
-    });
-    expect(updateMock).not.toHaveBeenCalled();
-    expect(sendCleanerPickupRescheduledEmails).not.toHaveBeenCalled();
-  });
-
-  it('accepts a new date exactly 60 days ahead', async () => {
-    withScheduledOrder();
-
-    const result = await updateOrderPickupDateAction('order-1', plusDays(todayInOslo(), 60));
-
-    expect(result.success).toBe(true);
-  });
-
-  it('rejects a new date in the past', async () => {
-    withScheduledOrder();
-
-    const result = await updateOrderPickupDateAction('order-1', plusDays(todayInOslo(), -1));
-
-    expect(result).toEqual({
-      success: false,
-      error: 'Hentedatoen er ikke lenger tilgjengelig. Velg en ny dato.',
-    });
-    expect(updateMock).not.toHaveBeenCalled();
-  });
-
-  it('rejects a weekday with no cleaners in the city', async () => {
-    withScheduledOrder();
-    m(getAvailableWeekdaysForCity).mockResolvedValue([]);
-
-    const result = await updateOrderPickupDateAction('order-1', NEW_DATE);
-
-    expect(result).toEqual({ success: false, error: 'Ingen rensere tilgjengelig på denne dagen' });
-    expect(updateMock).not.toHaveBeenCalled();
-  });
-
-  it('keeps the cleaner and writes only the new dates when they work on the new day', async () => {
-    withScheduledOrder(WORKS_EVERY_DAY);
-
-    const result = await updateOrderPickupDateAction('order-1', NEW_DATE);
-
-    expect(findAvailableCleaner).not.toHaveBeenCalled();
-    expect(updateMock).toHaveBeenCalledWith({ scheduled_date: NEW_DATE, delivery_date: NEW_DELIVERY_DATE });
-    expect(eqMock).toHaveBeenCalledWith('id', 'order-1');
-    expect(sendPickupRescheduledEmail).toHaveBeenCalledWith(
-      'order-1',
-      expect.objectContaining({ scheduled_date: OLD_DATE, updated_at: '2029-12-01T10:00:00+00:00' }),
-      'customer'
-    );
-    expect(result).toEqual({
-      success: true,
-      newPickupDate: NEW_DATE,
-      newDeliveryDate: NEW_DELIVERY_DATE,
-      cleanerChanged: false,
-      newCleanerName: undefined,
-    });
-  });
-
-  it('notifies the cleaner side after the write, with the order as it was before the write', async () => {
-    withScheduledOrder(WORKS_EVERY_DAY);
-
-    await updateOrderPickupDateAction('order-1', NEW_DATE);
-
-    expect(sendCleanerPickupRescheduledEmails).toHaveBeenCalledTimes(1);
-    expect(sendCleanerPickupRescheduledEmails).toHaveBeenCalledWith(
-      'order-1',
-      expect.objectContaining({
-        scheduled_date: OLD_DATE,
-        cleaner_id: 'cleaner-1',
-        updated_at: '2029-12-01T10:00:00+00:00',
-      })
-    );
-    expect(m(sendCleanerPickupRescheduledEmails).mock.invocationCallOrder[0]).toBeGreaterThan(
-      eqMock.mock.invocationCallOrder[0]
-    );
-  });
-
-  it('reassigns to an available cleaner when the current one does not work on the new day', async () => {
-    withScheduledOrder(WORKS_NEVER);
-    m(findAvailableCleaner).mockResolvedValue({ id: 'cleaner-2', display_name: 'Ola' });
-
-    const result = await updateOrderPickupDateAction('order-1', NEW_DATE);
-
-    expect(findAvailableCleaner).toHaveBeenCalledWith('Bergen', expect.any(Date));
-    expect(updateMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        scheduled_date: NEW_DATE,
-        delivery_date: NEW_DELIVERY_DATE,
-        cleaner_id: 'cleaner-2',
-        assigned_at: expect.any(String),
-      })
-    );
-    expect(result).toMatchObject({ success: true, cleanerChanged: true, newCleanerName: 'Ola' });
-    // The previous cleaner id travels in the "before" row, so the service can
-    // tell the old cleaner and the new one.
-    expect(sendCleanerPickupRescheduledEmails).toHaveBeenCalledWith(
-      'order-1',
-      expect.objectContaining({ cleaner_id: 'cleaner-1', scheduled_date: OLD_DATE })
-    );
-  });
-
-  it('fails when no replacement cleaner is available', async () => {
-    withScheduledOrder(WORKS_NEVER);
-    m(findAvailableCleaner).mockResolvedValue(null);
-
-    const result = await updateOrderPickupDateAction('order-1', NEW_DATE);
-
-    expect(result).toEqual({
-      success: false,
-      error: 'Ingen rensere tilgjengelig på denne dagen. Vennligst velg en annen dato.',
-    });
-    expect(updateMock).not.toHaveBeenCalled();
-    expect(sendPickupRescheduledEmail).not.toHaveBeenCalled();
-    expect(sendCleanerPickupRescheduledEmails).not.toHaveBeenCalled();
-  });
-
-  it('surfaces a database failure', async () => {
-    withScheduledOrder();
-    eqMock.mockResolvedValue({ error: { message: 'boom' } });
-
-    const result = await updateOrderPickupDateAction('order-1', NEW_DATE);
-
-    expect(result).toEqual({ success: false, error: 'Kunne ikke oppdatere hentedato' });
-    expect(sendPickupRescheduledEmail).not.toHaveBeenCalled();
-    expect(sendCleanerPickupRescheduledEmails).not.toHaveBeenCalled();
   });
 });
 

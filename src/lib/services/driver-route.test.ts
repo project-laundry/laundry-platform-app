@@ -60,7 +60,6 @@ function baseCleaner(over: Partial<Cleaner & { user: User }> = {}): Cleaner & { 
     machine_condition: 'good',
     has_dryer: false,
     machine_photo_path: null,
-    weekly_schedule: { mon: true, tue: true, wed: true, thu: true, fri: true, sat: false, sun: false },
     is_accepting_orders: true,
     created_at: '2026-01-01T00:00:00Z',
     updated_at: '2026-01-01T00:00:00Z',

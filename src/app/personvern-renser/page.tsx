@@ -36,7 +36,7 @@ export default function PersonvernRenserPage() {
                 Personvernerklæring for rensere
               </h1>
               <p className="text-sm text-medium-gray">
-                Sist oppdatert: 03.12.2026
+                Sist oppdatert: 12.12.2026
               </p>
               <p className="text-sm text-medium-gray mt-2">
                 Denne erklæringen gjelder for personer som er tilknyttet
@@ -237,8 +237,8 @@ export default function PersonvernRenserPage() {
                   til betalinger som er gjort via NooraCare-plattformen.
                 </li>
                 <li>
-                  <span className="font-medium">Kunder</span> som du blir
-                  tildelt oppdrag for ser kun visningsnavn, eventuelt
+                  <span className="font-medium">Kunder</span> som du tar
+                  oppdrag for ser kun visningsnavn, eventuelt
                   profilbilde og operasjonelt nødvendig informasjon for det
                   konkrete oppdraget. Fødselsnummer, kontonummer,
                   forretningsadresse, fullt navn og kontaktopplysninger

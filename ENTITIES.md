@@ -124,15 +124,10 @@
   - **Set by:** onboarding step 3 («Har du tørketrommel?») and the cleaner settings page. Adds the dryer task and photo to the equipment check.
 - `machine_photo_path` (text, nullable) - Path in the private storage bucket `cleaner-equipment` of the washing machine photo from onboarding step 3 (`<user id>/registration.jpg`)
   - **Note:** `NULL` for profiles created before the photo was stored (migration `20261202120000`). Also decides whether the approval starts the first equipment check period (see CleanerEquipmentCheck).
-- `weekly_schedule` (jsonb, required) - Weekdays the cleaner takes pickups
-  - **Format:** `{"mon": true, "tue": true, "wed": true, "thu": true, "fri": true, "sat": false, "sun": false}`
-  - **Default:** Mon–Fri (`DEFAULT_WEEKLY_SCHEDULE` in `lib/config/cleaner-options.ts`, same as the column default)
-  - **Set by:** onboarding step 4 (pre-selected Mon–Fri, at least one day required) and the cleaner settings page. Validated by `normalizeWeeklySchedule` + `hasAnyWeekday` in `lib/validation/cleaner.ts`.
-  - **Note:** Read only at matching time (`findAvailableCleaner`, `getAvailableWeekdaysForCity`); changing it never touches already-assigned orders.
-- `is_accepting_orders` (boolean) - Whether cleaner is accepting new assignments
+- `is_accepting_orders` (boolean) - Whether the cleaner takes new orders
   - **Default:** `true` (not asked in onboarding)
   - **Set by:** the cleaner settings page ("Tar imot nye oppdrag") and the admin cleaner detail page `/admin/cleaners/[cleanerId]` (pause/resume button, `setCleanerAcceptingOrdersAction`).
-  - **Note:** Vacation mode. When false the cleaner is excluded from matching for new assignments only; orders already assigned proceed normally.
+  - **Note:** Vacation mode. When false the cleaner sees no «Ledige oppdrag», cannot take an order and gets no «Ledig oppdrag» e-mail; orders already held proceed normally.
 - `created_at` (timestamp) - Profile creation timestamp
 - `updated_at` (timestamp) - Last update timestamp
 - `approved_at` (timestamp, nullable) - Approval timestamp
@@ -279,11 +274,10 @@
     - `special_instructions` (string, nullable) - Recurring pickup instructions
     - `delivery_if_absent` (string, optional) - `'leave_at_door'` or `'other'`: what the cleaner does at delivery when nobody is home. Required at checkout; missing in defaults stored before the choice existed; a removed `'call_customer'` in old defaults is copied onto orders as `NULL` by `buildOrderData`
     - `delivery_instructions` (string, optional) - The customer's free-text delivery note; set only (and required) for `'other'`
-    - `location_city` (string) - Service area city ('Bergen' or 'Oslo') - used for cleaner matching
+    - `location_city` (string) - Service area city ('Bergen' or 'Oslo')
     - `default_needs_ironing` (boolean) - Default ironing preference for orders
-    - `default_cleaner_id` (uuid, nullable) - Default cleaner assignment (orders can be reassigned)
     - `first_pickup_date` (string) - ISO date (YYYY-MM-DD) for first order pickup
-  - **Note:** All order generation settings stored here. Individual orders can have different cleaner, address, or preferences. Customers edit `initial_address` (street, postal code, pickup instructions, coordinates) from `/dashboard/settings`; `location_city` and `default_cleaner_id` never change after checkout.
+  - **Note:** All order generation settings stored here. Individual orders can have different cleaner, address, or preferences. Customers edit `initial_address` (street, postal code, pickup instructions, coordinates) from `/dashboard/settings`; `location_city` never changes after checkout.
 - `started_at` (timestamp, nullable) - Subscription activation timestamp
   - **Note:** Set when Vipps agreement is activated. Null while `status = 'pending_payment'`.
 - `paused_at` (timestamp, nullable) - Pause timestamp
@@ -297,7 +291,6 @@
 - Belongs to PaymentAgreement (nullable)
 - Has many Orders (generated from subscription)
 - Has many Payments (per-order billing, no recurring charges)
-- Default cleaner stored in order_defaults.default_cleaner_id (not a foreign key - orders can be reassigned)
 
 **Notes:**
 
@@ -379,7 +372,7 @@
     - **Note:** Discount terms are captured at checkout (so the deal survives if the code is later changed/deactivated); `discount_ore` is filled in when the cleaner prices the order
     - **Note:** Discount is **platform-absorbed** — it reduces `total_cost_ore` but not `cleaner_payout_ore`
 - **Other:**
-  - `declined_by_cleaner_ids` (uuid[], nullable) - Array of cleaner IDs who declined this order
+  - `declined_by_cleaner_ids` (uuid[], nullable) - The cleaners who took this order and gave it back; they are not offered it again
     - **Note:** Used during reassignment to prevent offering order to same cleaner again
   - `assigned_at` (timestamp, nullable) - Cleaner assignment timestamp
   - `picked_up_at` (timestamp, nullable) - Actual pickup timestamp
@@ -734,8 +727,8 @@
 
 ### OrderStatus
 
-- `pending_assignment` - Waiting for cleaner assignment (edge case: no available cleaners)
-- `pickup_scheduled` - Cleaner assigned and pickup scheduled
+- `pending_assignment` - No cleaner yet: every new order starts here and is listed under «Ledige oppdrag» until a cleaner takes it
+- `pickup_scheduled` - A cleaner has taken the order (or an admin assigned one); pickup scheduled
 - `picked_up` - Laundry picked up, at the cleaner, not counted yet
 - `awaiting_price_approval` - Counted; the price is above the customer's estimate and waits for the customer's answer
 - `price_declined` - The customer declined the price with a message; the cleaner counts again or returns the laundry unwashed
@@ -780,9 +773,7 @@ Groups of statuses used in code (`PRE_PICKUP_STATUSES`, `AT_CLEANER_STATUSES`, �
 ### Application-Level Validation (Enforced by Code)
 
 **Business Rules:**
-- Orders cannot be assigned to cleaner with `weekly_schedule` that doesn't include the pickup weekday
-- Orders cannot be assigned to cleaner with `verification_status != 'approved'`
-- Cleaner cannot receive assignments if `is_accepting_orders = false`
+- A cleaner can only take or be assigned an order with `verification_status = 'approved'`, `is_accepting_orders = true` and a valid equipment check
 - `business_name` and `business_address` required if `Cleaner.business_type = 'business'`
 - Order number must be unique and follow format `XXXXXX` (6-character random alphanumeric)
 - **FLEXIBLE Pricing:** Orders created with `total_cost_ore = NULL`, cleaner calculates price after pickup

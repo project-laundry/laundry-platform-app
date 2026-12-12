@@ -15,7 +15,7 @@ export type SupportedCity = keyof typeof POSTAL_CODE_RANGES;
 
 /**
  * The cities that are open for new orders and new cleaners. The first version
- * launches in Bergen only: Oslo is built (ranges above, cleaner matching, the
+ * launches in Bergen only: Oslo is built (ranges above, «Ledige oppdrag», the
  * 'Bergen' | 'Oslo' types) but not offered, so an Oslo postal code is answered
  * as "outside the service area" everywhere — order flow, address edits,
  * cleaner onboarding and settings. To open Oslo, add it here; every check and

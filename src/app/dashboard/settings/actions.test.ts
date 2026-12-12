@@ -51,7 +51,6 @@ const ACTIVE_SUBSCRIPTION = {
     },
     location_city: 'Bergen',
     default_needs_ironing: false,
-    default_cleaner_id: 'cl-1',
     first_pickup_date: '2026-11-02',
   },
 };

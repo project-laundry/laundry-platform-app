@@ -114,6 +114,18 @@ export const CLEANER_MIN_PAYOUT_PER_ORDER_ORE = Math.round(
   (PRICING.minimum_order_ore * PRICING.cleaner_payout_percent) / 100
 );
 
+/**
+ * What a cleaner can expect to be paid for an order that is not counted yet:
+ * their share of the customer's checkout estimate, never below their share
+ * of the order minimum. An estimate for «Ledige oppdrag» — the real payout is
+ * stamped when the wash is counted (calculateOrderPrice). A promo code does
+ * not lower it: the discount is platform-absorbed.
+ */
+export function estimatedCleanerPayoutOre(estimatedTotalOre: number): number {
+  const totalOre = Math.max(estimatedTotalOre, PRICING.minimum_order_ore);
+  return Math.round((totalOre * PRICING.cleaner_payout_percent) / 100);
+}
+
 /** When and how cleaners are paid. One source for every surface that states it
  *  (cleaner FAQ, onboarding bank-account step, settings, dashboard) so the
  *  promise can't drift. Payout itself is a manual bank transfer. */

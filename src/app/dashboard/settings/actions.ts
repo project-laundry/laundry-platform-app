@@ -87,9 +87,9 @@ export interface SubscriptionAddressInput {
  * every future generated order is built from (see buildOrderData) — and
  * optionally copy it onto the current not-yet-picked-up order.
  *
- * Same-city only: location_city, default_cleaner_id and the current order's
- * cleaner are all bound to the service city, so a move to the other city is a
- * new subscription, not an address edit.
+ * Same-city only: location_city and the current order's cleaner are bound to
+ * the service city, so a move to the other city is a new subscription, not an
+ * address edit.
  */
 export async function updateSubscriptionAddressAction(
   input: SubscriptionAddressInput

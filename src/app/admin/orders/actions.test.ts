@@ -399,7 +399,7 @@ describe('updateOrderDetailsAction', () => {
       scheduled_date: '2026-09-11',
     });
     expect(sendPickupRescheduledEmail).toHaveBeenCalledTimes(1);
-    expect(sendPickupRescheduledEmail).toHaveBeenCalledWith('ord-1', EDITABLE_ORDER, 'admin');
+    expect(sendPickupRescheduledEmail).toHaveBeenCalledWith('ord-1', EDITABLE_ORDER);
   });
 
   it('tells the cleaner side when the admin moves the pickup date', async () => {

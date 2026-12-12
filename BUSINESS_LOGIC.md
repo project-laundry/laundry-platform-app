@@ -42,10 +42,10 @@
        - `needs_ironing` from `order_defaults.default_needs_ironing`
        - `payment_agreement_id` set on order
        - `subscription_id` set if recurring, null if one-time
-       - Status: 'pickup_scheduled' if cleaner assigned, else 'pending_assignment'
+       - Status: 'pending_assignment' (no cleaner — the order is listed under «Ledige oppdrag»)
        - **If a promo was captured:** stamp the locked snapshot onto this (first) order's `promo` and insert a `promo_code_redemptions` row (idempotent). Recurring orders #2+ never receive it → **first order only**.
      - **Order confirmation e-mail** to the customer right after the first order is inserted (never on the duplicate-delivery branch) — see [Customer E-mails](#customer-e-mails)
-     - **Staff e-mails** at the same point: «Nytt oppdrag» to the assigned cleaner (none when the order has no cleaner) and «Ny ordre» to every admin — see [Staff E-mails](#staff-e-mails)
+     - **Staff e-mails** at the same point: «Ledig oppdrag» to every cleaner in the city who can take the order and «Ny ordre» to every admin — see [Staff E-mails](#staff-e-mails)
 
 3. **Rolling Window Order Generation** (recurring only, triggered when order completes):
    - System maintains **1 upcoming order** at all times
@@ -81,7 +81,7 @@ Customer subscribes Dec 26, 2025:
 ### Subscription Address Changes
 
 - Entry: dashboard header gear icon → `/dashboard/settings` ("Min konto"), or "Endre adresse" on `/dashboard/subscription`. Action: `updateSubscriptionAddressAction` (`app/dashboard/settings/actions.ts`). Only for `active` subscriptions.
-- The customer edits street, postal code and pickup instructions. The city is derived from the postal code and **must equal the subscription's `order_defaults.location_city`** — a move to the other service city is rejected (the default cleaner and the current order's cleaner are city-bound); the customer cancels and reorders instead. `default_cleaner_id` is never changed here.
+- The customer edits street, postal code and pickup instructions. The city is derived from the postal code and **must equal the subscription's `order_defaults.location_city`** — a move to the other service city is rejected (the order and its cleaner are city-bound); the customer cancels and reorders instead.
 - The address is validated with `validateAddress` (fails open without a Maps key) and written, with its coordinates, into `order_defaults.initial_address`. Every future order inherits it through `buildOrderData` — no other code path changes.
 - By default the change is also copied onto the subscription's not-yet-picked-up orders (`pending_assignment`, `pickup_scheduled`) via `updateUpcomingOrdersAddressBySubscriptionId`; the customer can opt out with a checkbox. Orders already picked up are never touched.
 - Name and phone are edited on the same page (`updateContactAction` → `updateUserContact`); the password is changed from the browser with `supabase.auth.updateUser({ password })`. E-mail is read-only. Cleaners have the same two forms under «Konto» on `/dashboard/cleaner/settings`.
@@ -123,7 +123,7 @@ Customer subscribes Dec 26, 2025:
 Customers can order **ironing of bedding** (stryking av sengetøy) for 50 kr per set (`PRICING.ironing.bedding`). Ironing of clothes is **not offered**. The one switch is `OFFERED_IRONING_GROUPS` in `lib/config/pricing.ts` (`['bedding']`); `isIroningGroupOffered(group)` and the derived `IRONING_OFFERED` ("at least one group") read it.
 
 - **Customer:** the switch «Stryk sengetøyet» sits in the «Sengetøy» box of `SelectionEditor` (order step 1, the order edit before pickup, `/pris-kalkulator`); it is disabled while the order has no bedding sets and applies to all sets in the order. The estimate gets the line «Stryking av sengetøy» = sets × 50 kr, and checkout stores `customer_estimate.iron_bedding` and `needs_ironing` on the order. The price list on `/pris-kalkulator` has the row; the landing page, `/kontakt` and `/salgsvilkar` do not mention ironing. The 500 kr order minimum applies as always, so on a small order the ironing does not raise the total.
-- **Cleaner:** every cleaner irons bedding when it is ordered (no opt-in, no change to matching). The «Nytt oppdrag» e-mail and the order page say that ironing was ordered. On the count step, right after pickup, the cleaner registers the number of sets to iron — the counter starts at the customer's number of sets — and `calculateOrderPrice` adds count × 50 kr to the binding price; the cleaner's payout is 70 % of the total as usual. The count is capped at `MAX_WASH_LOADS_PER_ORDER` (`ironingDetailsError`). Ironing is its own phase of the order: when the laundry is dry the cleaner taps «Tørkingen er ferdig – start stryking» on the drying step (`in_drying → in_ironing`, status «Strykes», no e-mail) and marks the order ready from the ironing step. The cleaner cannot mark an order with ironing ready while it is `in_cleaning` or `in_drying`; the admin's «Marker som klar» can.
+- **Cleaner:** every cleaner irons bedding when it is ordered (no opt-in). The «Ledig oppdrag» and «Nytt oppdrag» e-mails and the order page say that ironing was ordered. On the count step, right after pickup, the cleaner registers the number of sets to iron — the counter starts at the customer's number of sets — and `calculateOrderPrice` adds count × 50 kr to the binding price; the cleaner's payout is 70 % of the total as usual. The count is capped at `MAX_WASH_LOADS_PER_ORDER` (`ironingDetailsError`). Ironing is its own phase of the order: when the laundry is dry the cleaner taps «Tørkingen er ferdig – start stryking» on the drying step (`in_drying → in_ironing`, status «Strykes», no e-mail) and marks the order ready from the ironing step. The cleaner cannot mark an order with ironing ready while it is `in_cleaning` or `in_drying`; the admin's «Marker som klar» can.
 - **Server rule:** ironing is priced only when the order has `needs_ironing` and only for the offered groups (`offeredIroningDetails`) — in `submitWashCount` and in the admin's `overrideOrderPriceAction` alike. "No ironing" is stored as `ironing_details = NULL`.
 - **Admin:** the price override on `/admin/orders/[orderId]` has the field «Sengetøysett til stryking» for an order with ironing ordered, so a wrong count can be corrected before «Belast på nytt».
 - **Still hidden:** the two clothes groups (`everyday`, `shirts_dresses`). `withoutUnofferedIroning` zeroes their counts in the checkout and order-edit server actions, in the persisted order-flow store and when an order's estimate is loaded for editing. Before offering them: add the group to `OFFERED_IRONING_GROUPS`, review the cleaner FAQ and the count-step text in `CountStep.tsx` (it names bedding), and confirm cleaners are vetted for it.
@@ -182,47 +182,36 @@ Before launch, `/` and `/bli-renser` collected a waitlist instead of taking orde
 
 ### Cleaner Verification
 
-A cleaner profile is created `pending` by onboarding (`createCleanerProfileAction`). Admins review it on `/admin/cleaners/[cleanerId]`, which shows every onboarding field (tax id and bank account masked behind a reveal), the base address with a map link, the washing machine, the stored photo of the machine from registration, the equipment checks, pickup weekdays, the application/approval/rejection dates, and the cleaner's orders with their stamped payout. The list at `/admin/cleaners` only links there — there is no approve button without the data in view.
+A cleaner profile is created `pending` by onboarding (`createCleanerProfileAction`). Admins review it on `/admin/cleaners/[cleanerId]`, which shows every onboarding field (tax id and bank account masked behind a reveal), the base address with a map link, the washing machine, the stored photo of the machine from registration, the equipment checks, the application/approval/rejection dates, and the cleaner's orders with their stamped payout. The list at `/admin/cleaners` only links there — there is no approve button without the data in view.
 
 Transitions (`src/app/admin/cleaners/actions.ts`):
 
-- **Godkjenn** (`pending`/`rejected`/`suspended` → `approved`): sets `approved_at`, clears `suspended_at`, `rejected_at` and `rejection_reason`. Only approved cleaners are matched.
+- **Godkjenn** (`pending`/`rejected`/`suspended` → `approved`): sets `approved_at`, clears `suspended_at`, `rejected_at` and `rejection_reason`. Only approved cleaners see «Ledige oppdrag» and can take orders.
 - **Avvis søknaden** (`pending` → `rejected`): requires a reason (max 500 chars) which is stored in `rejection_reason` and shown verbatim on the cleaner dashboard together with NooraCare's e-mail and phone. Offered only for pending applications.
-- **Deaktiver** (`approved` → `suspended`): sets `suspended_at`; the cleaner keeps already-assigned orders but is excluded from matching, and their dashboard shows the contact details.
+- **Deaktiver** (`approved` → `suspended`): sets `suspended_at`; the cleaner keeps already-assigned orders but can take no new orders, and their dashboard shows the contact details.
 - **Sett på pause / Gjenoppta oppdrag**: toggles `is_accepting_orders` without changing the status (see below).
 
 No e-mail is sent on any transition; the cleaner sees the outcome on `/dashboard/cleaner`.
 
-### Cleaner Assignment & Matching
+### Cleaner Assignment (the pool)
 
-**City-Based Matching (MVP):**
+Orders are never assigned automatically. Every order is created `pending_assignment` without a cleaner.
 
-Assignment happens at subscription creation.
+**Who can take an order:** a cleaner with `verification_status = 'approved'`, `is_accepting_orders = true` and a valid equipment check (`canCleanerTakeNewOrders`), for an order in their own `base_city`, with a pickup date today or later, that they have not given back before.
 
-1. When subscription is created, system assigns a cleaner to `order_defaults.default_cleaner_id`
-2. System uses `order_defaults.location_city` (must be 'Bergen' or 'Oslo')
-3. Find available cleaners:
-   - `Cleaner.base_city` matches location_city
-   - `Cleaner.verification_status = 'approved'`
-   - `Cleaner.is_accepting_orders = true`
-   - `Cleaner.weekly_schedule` includes the pickup weekday
-   - The cleaner's equipment check is valid (see [Equipment Check](#equipment-check))
-   - Not in `Order.declined_by_cleaner_ids` (for reassignments)
+**«Ledige oppdrag»** on `/dashboard/cleaner` lists those orders (`getAvailableOrdersForCleaner`). Before taking an order the cleaner sees the order number, the pickup date and time window, the street address and what the customer says they send — not the customer's name, phone or instructions. The same cleaners get the e-mail «Ledig oppdrag» when a first order is created.
 
-4. Once matched, all orders generated from this subscription inherit the default cleaner
-5. Orders are created with `status = 'pickup_scheduled'` (cleaner already assigned)
+**Taking an order** («Ta oppdraget» → `acceptOrderAction`): one guarded write (`assignCleanerToPendingOrder`: only while the order is `pending_assignment` without a cleaner) sets `cleaner_id`, `assigned_at` and `pickup_scheduled`. The first cleaner wins; the others are told the order is taken. The customer gets «Renseren din er på plass».
 
-**Edge Case - No Available Cleaners:** If no cleaner matches the criteria, orders are created with `status = 'pending_assignment'` for manual admin resolution via admin dashboard. Checkout already rejects a pickup weekday without an available cleaner, so this only happens when the last matching cleaner disappears between that check and the match (or the match query fails). The pickup date the customer chose still stands, so the order confirmation is the normal one (pickup confirmed) and only adds that we are assigning a cleaner, with no deadline. The other source of `pending_assignment` orders is a cleaner declining when no other cleaner is available (see Reassignment Flow): that sends the customer nothing and alerts every admin by e-mail. Whenever an admin assigns a cleaner to a `pending_assignment` order, the customer gets the "cleaner confirmed" e-mail with the order's current pickup date — the assignment does not check the cleaner's weekdays and never moves the date, so change the date first («Rediger») when needed; an order whose pickup date is already past gets no e-mail (see [Customer E-mails](#customer-e-mails)).
+**Giving an order back** («Kan du ikke ta oppdraget?» → `declineCleanerOrder`, only while `pickup_scheduled`): the cleaner is added to `declined_by_cleaner_ids` and the order returns to `pending_assignment` (guarded `declineOrder`). The customer gets «Renseren kan ikke ta oppdraget», the other cleaners get «Ledig oppdrag» again, and every admin gets «Ordre venter på renser». The cleaner who gave it back cannot take it again.
 
-**Availability is a matching-time filter only.** `is_accepting_orders` and `weekly_schedule` are read when a cleaner is chosen — first order of a new agreement, rolling-window next order, and customer reschedule (`updateOrderPickupDateAction` keeps the current cleaner if they work on the new weekday, otherwise runs matching again and refuses the change when no cleaner is available; the cleaner side is e-mailed, see [Staff E-mails](#staff-e-mails)). A cleaner who pauses ("Tar imot nye oppdrag" off in settings, or the admin's «Sett på pause» button) or removes a weekday keeps every order already assigned to them; nothing is cancelled or reassigned. Cleaners set their weekdays in onboarding step 4 (default Mon–Fri) and change both fields on `/dashboard/cleaner/settings`.
+**Pickup date changes:** customers cannot move the pickup date. An admin can (the edit form on `/admin/orders/[orderId]`); the cleaner is never changed by that — a cleaner who holds the order gets «Ny hentedato» and can give it back.
 
-**Reassignment Flow:** When a cleaner declines an order (only possible while it is `pickup_scheduled`):
-1. The cleaner is added to `Order.declined_by_cleaner_ids` and the order drops to `pending_assignment` (one guarded write: only while that cleaner holds the order and it is not picked up)
-2. Right away the system looks for the next available cleaner with the matching criteria above, excluding everyone in `declined_by_cleaner_ids`. A pickup date that is already past is never matched — an admin must set a new date first
-3. **Found:** `Order.cleaner_id` and `Order.assigned_at` are set and the status returns to `pickup_scheduled` (guarded: only while the order is still `pending_assignment` without a cleaner). The new cleaner gets the «Nytt oppdrag» e-mail
-4. **Not found:** the order stays `pending_assignment` and every admin immediately gets the «Ordre venter på tildeling» e-mail; an admin assigns a cleaner by hand on the order page
+**Admin fallback:** an admin can assign (or re-assign) a cleaner on `/admin/orders/[orderId]` (`assignCleanerAction`, cleaners from `getAvailableCleanersForCity`). Assigning a waiting order e-mails the customer «Renseren din er på plass» and the cleaner «Nytt oppdrag».
 
-The customer is told nothing in either case. Only an admin assigning a `pending_assignment` order sends the customer the "cleaner confirmed" e-mail. An admin re-assignment between cleaners e-mails the new cleaner («Nytt oppdrag») and nobody else. See [Staff E-mails](#staff-e-mails).
+**Nobody takes it:** the order stays `pending_assignment`. It is listed under «Venter på tildeling» on `/admin` and in the daily digest, and the daily e-mail «Oppdrag uten renser» reports it once it has waited 24 hours or its pickup is today, tomorrow or past (`unmatchedAlertReason`). Nothing is cancelled automatically.
+
+**`is_accepting_orders`** only affects new orders: a paused cleaner sees no «Ledige oppdrag» and gets no «Ledig oppdrag» e-mails; orders they already hold proceed normally.
 
 ### Equipment Check
 
@@ -235,7 +224,7 @@ The customer is told nothing in either case. Only an admin assigning a `pending_
 
 **Validity:** only the newest check counts. It is valid for 14 days from submission, at once and without admin approval. For a cleaner who registered with a photo and has no check yet, the approval starts the first 14 days. Cleaners from before the feature have no valid check until they submit one.
 
-**Consequence:** a cleaner without a valid check is skipped by all matching (checkout, bookable weekdays, reschedule, re-assignment, admin assignment). Orders already assigned stay with the cleaner. When no cleaner in a city has a valid check, the city has no bookable pickup days.
+**Consequence:** a cleaner without a valid check sees no «Ledige oppdrag», cannot take an order, gets no «Ledig oppdrag» e-mail and is not in the admin's cleaner dropdown. Orders already assigned stay with the cleaner. When no cleaner in a city has a valid check, nobody sees new orders there until an admin assigns one by hand.
 
 **Rejection:** an admin can reject the newest check with a required reason. The cleaner is blocked from that moment until a new check is submitted and gets the reason by e-mail.
 
@@ -312,7 +301,7 @@ Applies when the count gives a full price (before promo) strictly above `custome
 
 **Stuck before the wash:** an order picked up more than 24 hours ago (`PRE_WASH_STUCK_HOURS`) that is still not being washed is listed for the admins under «Hentet, ikke startet vask» on `/admin` and in the daily digest.
 
-**Customer not home:** the cleaner calls the customer (phone shown on the order). On the pickup day the customer can no longer move the date in the app, so they contact us and an admin moves it (the edit form on the admin order page), which e-mails both the customer and the cleaner. Declining is only for "can't take this order" — it blacklists the cleaner for that order.
+**Customer not home:** the cleaner calls the customer (phone shown on the order). The customer cannot move the pickup date in the app, so they contact us and an admin moves it (the edit form on the admin order page), which e-mails both the customer and the cleaner. Giving the order back is only for "can't take this order" — the cleaner cannot take that order again.
 
 **Customer not home at delivery:** every order carries the customer's own answer (`orders.delivery_if_absent`, texts in `lib/config/delivery.ts`). The cleaner's delivery step shows it in its own box: `leave_at_door` → «Sett tøyet utenfor døra.», `other` → «Følg kundens beskjed om levering.» plus the customer's delivery note. An order without a choice (`NULL` — from before the question existed, or one that had the removed «Ring meg» choice) shows a warning to call the customer first. The customer can change the choice and the note on the order page until the order is `completed` or `cancelled` — later than every other customer edit, which locks at pickup. The pickup note is still shown on the delivery step, labelled «Kundens beskjed ved henting».
 
@@ -320,7 +309,7 @@ Applies when the count gives a full price (before promo) strictly above `custome
 
 **New estimated delivery date (cleaner):** from pickup until delivery (`DELIVERY_DATE_EDITABLE_STATUSES`: every status at the cleaner plus `ready_for_delivery`) the cleaner can set a new estimated delivery date on the order page («Om ordren» → «Estimert levering» → «Endre»). Allowed: today to 30 days ahead (`DELIVERY_ESTIMATE_MAX_DAYS_AHEAD`, Norwegian calendar), never before the pickup date, and not the date the order already has. No reason is asked for. The change is one guarded write (`updateOrderDeliveryDateGuarded`: same cleaner, allowed status, estimate unchanged since the page was read), a `delivery_date_changed` event in the order feed (`{ from, to }`, visible to customer, cleaner and admin) and the customer e-mail «Ny estimert levering». Nobody else is notified. An admin can still correct the date on `/admin/orders/[orderId]`; that edit sends nothing and writes no event.
 
-**Customer reschedule:** the customer can move the pickup date of a not-yet-picked-up order on `/orders/[orderId]/reschedule` until midnight (Norwegian time) at the start of the pickup day (`canReschedulePickupSelf` in `lib/config/order-timing.ts`). From the pickup day on the «Endre dato» link is hidden, the page shows a "contact us" note and `updateOrderPickupDateAction` refuses. The new date must be bookable now (`earliestPickupDate`) and at most `MAX_DAYS_AHEAD` (60) days ahead, the same limit as checkout. Admin edits are not bound by these rules.
+**Customer reschedule:** not possible. The customer chooses the pickup date at checkout and cannot change it afterwards; there is no reschedule page. A customer who needs another date contacts us and an admin changes it (`updateOrderDetailsAction`), which sends the customer «Ny hentedato» and the order's cleaner «Ny hentedato».
 
 ### Cancellation
 
@@ -404,9 +393,10 @@ Transactional only (no consent needed), Norwegian, from NooraCare (`no-reply@noo
 | Laundry picked up | Cleaner taps «Jeg har hentet tøyet» (with the pickup time) or admin uses «Marker som hentet» (no time — the click is not the pickup time) | who picked it up (cleaner's display name); next: an e-mail when the price is set and one when the laundry is delivered. Never a delivery date or deadline |
 | Pickup reminder | Daily at 16:00 UTC (17:00/18:00 in Oslo), for orders in `pickup_scheduled` with pickup tomorrow. Not for `pending_assignment` | "sett posen klar" before the pickup window; pickup date, window and address; the customer's own pickup and wash instructions (or that none were given); the cleaner's display name; that address, instructions and date can still be changed on the order page. Never offers cancellation (refused less than 24 hours before pickup) |
 | Order cancelled | The customer cancels an order (`cancelOrderAction`) or an admin does (`cancelOrderAdminAction`), after the order is `cancelled` | which order, the cancelled pickup date and address; the admin's reason when an admin cancelled; "ingenting er trukket, og du blir ikke belastet" (a charge is only created when an order is marked ready, and only pre-pickup orders can be cancelled); nothing about the Vipps agreement (a one-time order's agreement is stopped silently); subscriptions only: the next pickup date, or that the subscription is cancelled too |
-| New pickup date | The pickup date of a not-yet-picked-up order changes — by the customer (`updateOrderPickupDateAction`) or by an admin (`updateOrderDetailsAction`) | new date, previous date, address, pickup instructions; when an admin moved it: "Vi har endret hentedatoen" + reply if it does not suit |
+| New pickup date | An admin changes the pickup date of a not-yet-picked-up order (`updateOrderDetailsAction`); customers cannot | new date, previous date, address, pickup instructions; "Vi har endret hentedatoen" + reply if it does not suit |
 | New estimated delivery date | The cleaner sets a new estimated delivery date between pickup and delivery (`updateDeliveryDateAction`). Always sent | new estimate, previous estimate, the delivery window, address; that the date is an estimate, not a guaranteed delivery date. Never a reason, never a promise |
-| Cleaner confirmed | An admin assigns a cleaner to an order that is `pending_assignment` (created without a match, or left without a cleaner after a decline because no other cleaner was available) | «Renseren din er på plass»: the cleaner's display name, the pickup date (the order's date at assignment — set the date first if it must change; the pickup itself was already confirmed at ordering), address, link to the order page |
+| Cleaner confirmed | A cleaner takes an order from «Ledige oppdrag», or an admin assigns a cleaner to an order that is `pending_assignment` | «Renseren din er på plass»: the cleaner's display name, the pickup date and address; link to the order page |
+| Cleaner withdrew | The cleaner gives the order back before pickup | the cleaner cannot take the mission after all; the order stands with the same date and address; it is sent to the other cleaners and an e-mail follows when one takes it; we get in touch if nobody can |
 
 Delivery and idempotency are Resend's (idempotency key per order/payment, 24 h); nothing about e-mails is stored in the database. A failed send is logged and never fails the triggering webhook or action. No e-mail is sent for `charge-captured`, for other status changes (assignment, ready for delivery), or when charge creation fails synchronously (the admin's retry sends the price e-mail instead).
 
@@ -417,11 +407,12 @@ Sent with the same transport and rules as the customer e-mails (a failed send is
 
 | E-mail | To | When | Must say |
 |---|---|---|---|
-| «Nytt oppdrag» | The cleaner who now holds the order (`users.email`) | The first order is created with a cleaner; an admin assigns or re-assigns the order; the order is handed over automatically after another cleaner declined; a customer reschedule moved the order to this cleaner | pickup date, time window and address; the customer's pickup instructions; what the customer says they send (bags / bedding sets); button to the cleaner's order page. Never the customer's name, phone or e-mail |
-| «Ny hentedato» | The cleaner who holds the order | The pickup date of their order changes — by the customer or by an admin — and they keep the order | new date, previous date, time window and address; the customer's pickup instructions; how to decline if the new date does not suit; button to the cleaner's order page. Never the customer's name, phone or e-mail |
-| «Oppdraget er flyttet» | The cleaner who held the order before | The customer moved the pickup to a weekday that cleaner does not work, so the order went to another cleaner | the order number and the pickup date that no longer applies; that there is nothing to do. No address and no customer details |
+| «Ledig oppdrag» | Every cleaner in the city who can take the order | A first order is created; a cleaner gives an order back | pickup date, time window and address; what the customer says they send; link to «Ledige oppdrag». No door instructions and no customer details |
+| «Nytt oppdrag» | The cleaner an admin assigned | An admin assigns or re-assigns the order | pickup date, time window and address; the customer's pickup instructions; what the customer says they send; link to the order page |
+| «Ordre venter på renser» | Every admin, plain text | A cleaner gave an order back | who gave it back, city, pickup date, how many cleaners have given it back, link to the admin order page |
+| «Oppdrag uten renser» | Every admin, plain text | Daily, when an order has waited 24 hours or its pickup is today, tomorrow or past | one line per order: order number, city, pickup date, the reason, link |
+| «Ny hentedato» | The cleaner who holds the order | An admin changes the pickup date of their order | new date, previous date, time window and address; the customer's pickup instructions; how to give the order back if the new date does not suit; button to the cleaner's order page. Never the customer's name, phone or e-mail |
 | «Ny ordre» | Every admin (same recipients as the daily digest), plain text | Each new first order | order number, city, pickup date, the assigned cleaner or «ingen renser ennå», link to the admin order page |
-| «Ordre venter på tildeling» | Every admin, plain text | A cleaner declined and the order could not be handed to another cleaner automatically | who declined, city, pickup date, how many cleaners have declined, link to the admin order page |
 | «Utstyrskontroll» | The cleaner (approved, accepting orders) | 3 days before the equipment check expires, and on the day it expires | when it expires, every task and photo, that no new orders come without a valid check (existing orders are kept), button to the check page |
 | «Utstyrskontrollen ble ikke godkjent» | The cleaner | An admin rejects the cleaner's newest equipment check | the admin's reason, that no new orders come until a new check is sent in, button to the check page |
 
@@ -450,7 +441,7 @@ Sent with the same transport and rules as the customer e-mails (a failed send is
 5. **Webhook:** `POST /api/webhooks/vipps/recurring` receives `agreement-activated` event:
    - PaymentAgreement activated: `status = 'active'`, `activated_at = now()`
    - If subscription: activated with `status = 'active'`, `started_at = now()`
-   - Cleaner assigned via matching algorithm
+   - No cleaner assigned: the order is listed under «Ledige oppdrag»
    - **First order generated** with `total_cost_ore = NULL`, `payment_agreement_id` set
 6. Customer can track order in dashboard
 

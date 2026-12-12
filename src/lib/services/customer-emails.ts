@@ -20,6 +20,7 @@ import {
 import {
   buildEvaluationRequestEmail,
   buildCleanerConfirmedEmail,
+  buildCleanerWithdrewEmail,
   buildDeliveryDateChangedEmail,
   buildOrderCancelledEmail,
   buildOrderConfirmationEmail,
@@ -477,19 +478,18 @@ export async function sendOrderCancelledEmail(orderId: string): Promise<void> {
 }
 
 /**
- * #29 — new pickup date. Called by updateOrderPickupDateAction (customer)
- * and updateOrderDetailsAction (admin) after the write succeeded. `before` is
- * the order row as the action read it BEFORE the write: its scheduled_date is
- * the "old" date in the e-mail and its updated_at (bumped by a trigger on
- * every update) identifies the row version that was changed. Keying on that
- * version means every real change sends — A → B → A → B within Resend's 24 h
- * window is four e-mails — while two racing submits of the same change share
- * a key and send one. Saving the same date again sends nothing.
+ * #29 — new pickup date. Called by updateOrderDetailsAction (admin) after the
+ * write succeeded; customers cannot move a pickup date. `before` is the order
+ * row as the action read it BEFORE the write: its scheduled_date is the "old"
+ * date in the e-mail and its updated_at (bumped by a trigger on every update)
+ * identifies the row version that was changed. Keying on that version means
+ * every real change sends — A → B → A → B within Resend's 24 h window is four
+ * e-mails — while two racing submits of the same change share a key and send
+ * one. Saving the same date again sends nothing.
  */
 export async function sendPickupRescheduledEmail(
   orderId: string,
-  before: { scheduled_date: string; updated_at: string },
-  changedBy: 'customer' | 'admin'
+  before: { scheduled_date: string; updated_at: string }
 ): Promise<void> {
   try {
     const url = appUrl();
@@ -508,7 +508,7 @@ export async function sendPickupRescheduledEmail(
       order,
       buildPickupRescheduledEmail(
         order,
-        { previousPickupDate: before.scheduled_date, changedBy },
+        { previousPickupDate: before.scheduled_date },
         { appUrl: url }
       ),
       `pickup-rescheduled/${order.id}/${before.updated_at}`
@@ -553,17 +553,17 @@ export async function sendDeliveryDateChangedEmail(
 }
 
 /**
- * #30 — "en renser er bekreftet". Called by the admin's assignCleanerAction
- * right after a cleaner was assigned to an order that was pending_assignment
- * (never for a re-assignment between cleaners). The order is re-read here, so
- * the e-mail shows the pickup date the order has after the assignment.
+ * "Renseren din er på plass". Called right after an order that was
+ * pending_assignment got a cleaner: by acceptOrderAction (a cleaner took it
+ * from «Ledige oppdrag») and by the admin's assignCleanerAction (never for a
+ * re-assignment between cleaners). The order is re-read here, so the e-mail
+ * shows the pickup date the order has now.
  *
- * Idempotency key: order id + how many cleaners have declined the order.
+ * Idempotency key: order id + how many cleaners have given the order back.
  * declineOrder is the only thing that puts an order back in
  * pending_assignment and it appends to declined_by_cleaner_ids, so the count
- * is the "assignment round": a double-click or two admins assigning at once
- * share a key (one e-mail), while an assignment after a decline gets a new
- * key and is sent again.
+ * is the "round": a double tap shares a key (one e-mail), while a cleaner
+ * taking the order after a give-back gets a new key and is sent again.
  */
 export async function sendCleanerConfirmedEmail(
   orderId: string,
@@ -605,5 +605,49 @@ export async function sendCleanerConfirmedEmail(
     );
   } catch (error) {
     console.error(`[Customer e-mail] Cleaner confirmation for ${orderId} failed:`, error);
+  }
+}
+
+/**
+ * "Renseren kan ikke ta oppdraget". Called by declineCleanerOrder right after
+ * a cleaner gave the order back. Always sent (not a kind the customer can
+ * turn off). Skipped when the order is no longer pending_assignment (another
+ * cleaner already took it, or it was cancelled) or its pickup date is past.
+ * Keyed on the order id and the number of give-backs, so each give-back
+ * sends once.
+ */
+export async function sendCleanerWithdrewEmail(orderId: string): Promise<void> {
+  try {
+    const url = appUrl();
+    if (!url) return;
+
+    const order = await getOrderForCustomerEmail(orderId);
+    if (!order) {
+      console.error(`[Customer e-mail] Order ${orderId} not found — cleaner-withdrew e-mail skipped`);
+      return;
+    }
+
+    if (order.status !== 'pending_assignment') {
+      console.log(
+        `[Customer e-mail] Order ${orderId} is ${order.status}, not pending_assignment — cleaner-withdrew e-mail skipped`
+      );
+      return;
+    }
+
+    if (order.scheduled_date < todayInOslo()) {
+      console.error(
+        `[Customer e-mail] Order ${orderId} has a past pickup date (${order.scheduled_date}) — cleaner-withdrew e-mail skipped`
+      );
+      return;
+    }
+
+    const round = (order.declined_by_cleaner_ids ?? []).length;
+    await deliver(
+      order,
+      buildCleanerWithdrewEmail(order, { appUrl: url }),
+      `cleaner-withdrew/${order.id}/${round}`
+    );
+  } catch (error) {
+    console.error(`[Customer e-mail] Cleaner-withdrew e-mail for ${orderId} failed:`, error);
   }
 }

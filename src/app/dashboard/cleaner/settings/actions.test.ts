@@ -38,15 +38,6 @@ const baseInput: CleanerSettingsInput = {
   machineCondition: 'good',
   hasDryer: false,
   isAcceptingOrders: true,
-  weeklySchedule: {
-    mon: true,
-    tue: true,
-    wed: true,
-    thu: true,
-    fri: true,
-    sat: false,
-    sun: false,
-  },
 };
 
 beforeEach(() => {
@@ -137,27 +128,6 @@ describe('updateCleanerSettingsAction', () => {
     expect(updateCleanerProfile).not.toHaveBeenCalled();
   });
 
-  it('rejects a schedule with no available days', async () => {
-    const result = await updateCleanerSettingsAction({
-      ...baseInput,
-      weeklySchedule: {
-        mon: false,
-        tue: false,
-        wed: false,
-        thu: false,
-        fri: false,
-        sat: false,
-        sun: false,
-      },
-    });
-
-    expect(result).toEqual({
-      success: false,
-      error: 'Velg minst én dag du tar imot henting',
-    });
-    expect(updateCleanerProfile).not.toHaveBeenCalled();
-  });
-
   it('rejects a postal code outside the service area', async () => {
     const result = await updateCleanerSettingsAction({
       ...baseInput,
@@ -186,18 +156,10 @@ describe('updateCleanerSettingsAction', () => {
         machine_capacity_kg: 8,
         machine_year: 2020,
         is_accepting_orders: true,
-        weekly_schedule: {
-          mon: true,
-          tue: true,
-          wed: true,
-          thu: true,
-          fri: true,
-          sat: false,
-          sun: false,
-        },
       })
     );
     const updates = m(updateCleanerProfile).mock.calls[0][1];
+    expect('weekly_schedule' in updates).toBe(false);
     expect('latitude' in updates).toBe(false);
   });
 

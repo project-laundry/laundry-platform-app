@@ -32,7 +32,6 @@ import {
 import { buildSingleDestinationUrl } from '@/lib/utils/route';
 import {
   experienceLevelLabel,
-  formatActiveDays,
   machineConditionLabel,
 } from '@/lib/config/cleaner-options';
 import { formatKr } from '@/lib/config/pricing';
@@ -319,7 +318,7 @@ export default async function AdminCleanerDetailPage({
 
       {/* Machine + availability */}
       <section className={`mt-4 ${cardClass}`}>
-        <SectionHeading icon={<WashingMachine className="size-5" />} title="Vaskemaskin og dager" />
+        <SectionHeading icon={<WashingMachine className="size-5" />} title="Vaskemaskin" />
         <dl className="mt-4 grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
           <div>
             <dt className="text-medium-gray">Vaskemaskin</dt>
@@ -328,10 +327,6 @@ export default async function AdminCleanerDetailPage({
                 ? `${cleaner.machine_brand} · ${cleaner.machine_capacity_kg} kg · ${cleaner.machine_year} · ${machineConditionLabel(cleaner.machine_condition)}`
                 : 'Ikke registrert'}
             </dd>
-          </div>
-          <div>
-            <dt className="text-medium-gray">Henter på</dt>
-            <dd className="font-medium text-dark-gray">{formatActiveDays(cleaner.weekly_schedule)}</dd>
           </div>
           <div>
             <dt className="text-medium-gray">Nye oppdrag</dt>

@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { OrderForCustomerEmail } from '@/lib/database/orders';
 import { deliveryEmailSentence } from '@/lib/config/delivery';
-import { buildDeliveryDateChangedEmail, buildCleanerConfirmedEmail, buildOrderCancelledEmail, buildPickupRescheduledEmail, buildOrderConfirmationEmail, buildOrderPickedUpEmail, buildPickupReminderEmail, buildPaymentFailedEmail, buildOrderDeliveredEmail, buildEvaluationRequestEmail, buildPriceReceiptEmail, buildWashCountedEmail, buildPriceApprovalEmail, buildReturnedUnwashedEmail, formatKrExact, formatLongDate } from './customer-emails';
+import { buildDeliveryDateChangedEmail, buildCleanerConfirmedEmail, buildOrderCancelledEmail, buildPickupRescheduledEmail, buildCleanerWithdrewEmail, buildOrderConfirmationEmail, buildOrderPickedUpEmail, buildPickupReminderEmail, buildPaymentFailedEmail, buildOrderDeliveredEmail, buildEvaluationRequestEmail, buildPriceReceiptEmail, buildWashCountedEmail, buildPriceApprovalEmail, buildReturnedUnwashedEmail, formatKrExact, formatLongDate } from './customer-emails';
 
 const OPTIONS = { appUrl: 'https://nooracare.no/' };
 
@@ -187,7 +187,7 @@ describe('buildOrderConfirmationEmail', () => {
     // The date the customer chose stands; only the cleaner is missing.
     expect(subject).toBe('Bestilling #ABC123 er bekreftet – henting lørdag 24. oktober 2026');
     expect(text).toContain(
-      'Hentingen din er bekreftet. Vi tildeler nå en lokal renser – du trenger ikke gjøre noe, og du får en e-post så snart renseren er på plass.'
+      'Hentingen din er bekreftet. Oppdraget er sendt til godkjente rensere i området – du trenger ikke gjøre noe, og du får en e-post så snart en renser har tatt det.'
     );
     expect(text).toContain('Dato: lørdag 24. oktober 2026\nAdresse: Storgata 1, 0150 Oslo');
     expect(text).not.toMatch(/ikke bekreftet|Ønsket hentedato/i);
@@ -201,7 +201,7 @@ describe('buildOrderConfirmationEmail', () => {
   it('keeps the subscription section but not the "er i gang … bekreftet" intro for a pending subscription order', () => {
     const { text } = buildOrderConfirmationEmail({ ...SUBSCRIPTION_ORDER, status: 'pending_assignment' }, OPTIONS);
 
-    expect(text).toContain('Vi tildeler nå en lokal renser');
+    expect(text).toContain('Oppdraget er sendt til godkjente rensere i området');
     expect(text).not.toContain('første henting er bekreftet');
     expect(text).toContain('Henting ukentlig.');
   });
@@ -817,7 +817,7 @@ describe('buildPickupReminderEmail', () => {
     expect(text).toContain('Henteinstruksjoner: Portkode 1234, posen står i gangen');
     expect(text).toContain('Vaskeinstruksjoner: Vask på 30 grader');
     expect(text).not.toContain('Du har ikke lagt inn noen beskjeder');
-    expect(text).toContain('Du kan fortsatt endre adresse, beskjeder og hentedato på bestillingssiden.');
+    expect(text).toContain('Du kan fortsatt endre adresse og beskjeder på bestillingssiden.');
     expect(text).toContain('Se eller endre bestillingen: https://nooracare.no/orders/details/ord-1');
     expect(html).toContain('Vi henter tøyet ditt i morgen</h1>');
     expect(html).toContain('href="https://nooracare.no/orders/details/ord-1"');
@@ -936,22 +936,23 @@ describe('buildOrderCancelledEmail', () => {
 describe('buildPickupRescheduledEmail', () => {
   const MOVED: OrderForCustomerEmail = { ...ORDER, scheduled_date: '2026-10-27' };
 
-  it('confirms a customer reschedule with new date, previous date and address', () => {
+  it('says NooraCare moved the pickup, with new date, previous date and address, and invites a reply', () => {
     const { subject, text, html } = buildPickupRescheduledEmail(
       MOVED,
-      { previousPickupDate: '2026-10-24', changedBy: 'customer' },
+      { previousPickupDate: '2026-10-24' },
       OPTIONS
     );
 
     expect(subject).toBe('Ny hentedato for bestilling #ABC123: tirsdag 27. oktober 2026');
     expect(text).toContain('Hei Kari!');
-    expect(text).toContain('Vi bekrefter at hentedatoen for bestilling #ABC123 er endret.');
+    expect(text).toContain('Vi har endret hentedatoen for bestilling #ABC123.');
     expect(text).toContain(
       'HENTING\n\nNy dato: tirsdag 27. oktober 2026\nTidligere dato: lørdag 24. oktober 2026\nAdresse: Storgata 1, 0150 Oslo'
     );
+    expect(text).toContain('Passer ikke den nye datoen? Gi oss beskjed ved å svare på denne e-posten.');
     expect(text).toContain('Se bestillingen: https://nooracare.no/orders/details/ord-1');
     expect(text).not.toContain('Henteinstruksjoner');
-    expect(text).not.toContain('Passer ikke den nye datoen?');
+    expect(text).not.toContain('Vi bekrefter');
     expect(text).not.toMatch(/abonnement/i);
     expect(html).toContain('Ny hentedato');
   });
@@ -959,24 +960,12 @@ describe('buildPickupRescheduledEmail', () => {
   it('includes the pickup instructions when the order has them, escaped in the HTML', () => {
     const { text, html } = buildPickupRescheduledEmail(
       { ...MOVED, special_instructions_address: 'Ring på hos "Hansen" & vent' },
-      { previousPickupDate: '2026-10-24', changedBy: 'customer' },
+      { previousPickupDate: '2026-10-24' },
       OPTIONS
     );
 
     expect(text).toContain('Henteinstruksjoner: Ring på hos "Hansen" & vent');
     expect(html).toContain('Henteinstruksjoner: Ring på hos &quot;Hansen&quot; &amp; vent');
-  });
-
-  it('says NooraCare moved the pickup and invites a reply when an admin changed it', () => {
-    const { text } = buildPickupRescheduledEmail(
-      MOVED,
-      { previousPickupDate: '2026-10-24', changedBy: 'admin' },
-      OPTIONS
-    );
-
-    expect(text).toContain('Vi har endret hentedatoen for bestilling #ABC123.');
-    expect(text).toContain('Passer ikke den nye datoen? Gi oss beskjed ved å svare på denne e-posten.');
-    expect(text).not.toContain('Vi bekrefter');
   });
 });
 
@@ -1086,5 +1075,22 @@ describe('buildCleanerConfirmedEmail', () => {
 
     expect(html).toContain('&lt;b&gt;Ola&lt;/b&gt;');
     expect(html).not.toContain('<b>Ola</b>');
+  });
+});
+
+describe('buildCleanerWithdrewEmail', () => {
+  it('says the cleaner cannot take the mission, that the order stands, and promises no deadline', () => {
+    const { subject, text, html } = buildCleanerWithdrewEmail(ORDER, OPTIONS);
+
+    expect(subject).toBe('Renseren kan ikke ta oppdraget – bestilling #ABC123');
+    expect(text).toContain(
+      'Renseren som skulle hente tøyet ditt lørdag 24. oktober 2026, kan dessverre ikke ta oppdraget likevel.'
+    );
+    expect(text).toContain('Bestillingen din står som før.');
+    expect(text).toContain('Dato: lørdag 24. oktober 2026\nAdresse: Storgata 1, 0150 Oslo');
+    expect(text).toContain('Se bestillingen: https://nooracare.no/orders/details/ord-1');
+    expect(text).toContain('/dashboard/settings/emails');
+    expect(text).not.toMatch(/24 timer|innen/i);
+    expect(html).toContain('Renseren kan ikke ta oppdraget');
   });
 });
